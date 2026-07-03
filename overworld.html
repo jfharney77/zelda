@@ -13,8 +13,9 @@
 <body>
 <canvas id="game" width="256" height="232"></canvas>
 <div id="note">
-  Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; Enter: start<br>
-  Original fan homage — overworld. Step into a dungeon mouth to enter a labyrinth.
+  Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; M: music on/off &nbsp; Enter: start<br>
+  Original fan homage — overworld. Step into a dungeon mouth to enter a labyrinth.<br>
+  <a href="dungeon3d.html" style="color:#4ec98b">Explore the labyrinths in 3D &rarr;</a>
 </div>
 <script src="overworld/tiles.js"></script>
 <script src="overworld/enemies.js"></script>
@@ -105,32 +106,48 @@ heart:[
 ],
 };
 
-// render palette-char rows to cached canvases (with flip variants)
+// render palette-char rows to cached canvases (with flip + palette-swap variants)
+const PAL_SWAPS = {
+  hurtR: { g:'#d83030' },                          // tunic -> red
+  hurtO: { g:'#e07820' },                          // tunic -> orange
+  hurtW: Object.fromEntries(Object.keys(PAL).filter(c=>c!=='k').map(c=>[c,'#f8f8f8'])), // all non-black -> white
+};
 const sprCache = {};
-function rowsToCanvas(rows, flip){
+function rowsToCanvas(rows, flip, palSwap, outline){
+  const pal = palSwap ? Object.assign({}, PAL, PAL_SWAPS[palSwap]) : PAL;
   const w = Math.max(...rows.map(r=>r.length)), h = rows.length;
-  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const off = outline?1:0; // outlined canvas is 2px larger, drawn at -1,-1
+  const c = document.createElement('canvas'); c.width=w+2*off; c.height=h+2*off;
   const g = c.getContext('2d');
+  if (outline){ // paint every transparent 4-neighbor of an opaque pixel
+    const solid=(x,y)=>{ if(x<0||x>=w||y<0||y>=h) return false; const ch=rows[y][flip? w-1-x : x]; return !!ch && ch!=='.' && ch!==' '; };
+    g.fillStyle = outline;
+    for (let y=-1;y<=h;y++) for (let x=-1;x<=w;x++)
+      if (!solid(x,y) && (solid(x-1,y)||solid(x+1,y)||solid(x,y-1)||solid(x,y+1))) g.fillRect(x+1, y+1, 1, 1);
+  }
   for (let y=0;y<h;y++) for (let x=0;x<rows[y].length;x++){
     const ch = rows[y][x];
     if (ch==='.'||ch===' ') continue;
-    g.fillStyle = PAL[ch]||'#f0f';
-    g.fillRect(flip? w-1-x : x, y, 1, 1);
+    g.fillStyle = pal[ch]||'#f0f';
+    g.fillRect((flip? w-1-x : x)+off, y+off, 1, 1);
   }
+  c.outlined = off;
   return c;
 }
-function sprite(name, flip){
-  const k = name + (flip?'|f':'');
-  if (!sprCache[k]) sprCache[k] = rowsToCanvas(SPR[name], flip);
+function sprite(name, flip, palSwap){
+  const k = name + (flip?'|f':'') + (palSwap?'|'+palSwap:'');
+  if (!sprCache[k]) sprCache[k] = rowsToCanvas(SPR[name], flip, palSwap);
   return sprCache[k];
 }
 const eSprCache = {};
-function enemySprite(type, fi, flip){
-  const k = type+'|'+fi+(flip?'|f':'');
+// low-contrast enemies vs tan/rock terrain get a 1px outline; zora reads fine on water
+const OUTLINES = { tektite:'#111', peahat:'#111', leever:'#111' };
+function enemySprite(type, fi, flip, palSwap){
+  const k = type+'|'+fi+(flip?'|f':'')+(palSwap?'|'+palSwap:'');
   if (!eSprCache[k]){
     const def = OW_ENEMIES[type];
     const rows = def.frames[fi % def.frames.length];
-    eSprCache[k] = rowsToCanvas(rows, flip);
+    eSprCache[k] = rowsToCanvas(rows, flip, palSwap, OUTLINES[type]);
   }
   return eSprCache[k];
 }
@@ -149,6 +166,28 @@ function beep(freq, dur, type='square', vol=0.12, slide=0){
     o.start(); o.stop(AC.currentTime+dur);
   }catch(e){}
 }
+// ---------------- looping overworld music ----------------
+// Plays the user-supplied overworld.wav while roaming. Toggle with M.
+const Music = {
+  enabled:true, playing:false, track:null,
+  init(){
+    if (typeof Audio==='undefined') return;
+    this.track = new Audio('overworld.wav');
+    this.track.loop = true;
+    this.track.volume = 0.55;
+    this.track.addEventListener('error', ()=>{ this.track=null; });
+  },
+  start(){
+    this.playing=true;
+    if (this.enabled && this.track)
+      this.track.play().catch(()=>{ /* retried on next user gesture */ });
+  },
+  stop(){
+    this.playing=false;
+    if (this.track){ this.track.pause(); this.track.currentTime=0; }
+  },
+};
+
 const sfx = {
   sword(){ beep(880,0.08,'square',0.1,-300); },
   beam(){ beep(1200,0.15,'square',0.08,-600); },
@@ -193,6 +232,12 @@ const keys={};
 window.addEventListener('keydown', e=>{
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
   keys[e.key.toLowerCase()]=true;
+  if (e.key.toLowerCase()==='m'){
+    Music.enabled=!Music.enabled;
+    toast(Music.enabled?'MUSIC ON':'MUSIC OFF');
+    if (Music.enabled){ if (state.mode==='play') Music.start(); }
+    else if (Music.track) Music.track.pause();
+  }
   if (e.key==='Enter'){
     if (state.mode==='title'||state.mode==='dead') startGame();
   }
@@ -278,7 +323,7 @@ function hurtPlayer(dmg, srcx){
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
   if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
-  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dead'; sfx.die(); }
+  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dead'; Music.stop(); sfx.die(); }
 }
 function hurtEnemy(e, dmg){
   if (e.inv>0 || enemyUntouchable(e)) return false;
@@ -300,6 +345,7 @@ function startGame(){
   state.visited=new Set();
   state.mode='play';
   enterScreen(START_SC, START_SR);
+  Music.start();
 }
 
 function updatePlayer(){
@@ -339,7 +385,7 @@ function updatePlayer(){
   const ch = tileChar(curScr, ctx_.tx, ctx_.ty);
   if (ch==='D' && curScr.dungeon){
     state.mode='enter'; state.enterTimer=60; state.enterLevel=curScr.dungeon;
-    sfx.stairs(); toast('LEVEL-'+curScr.dungeon);
+    Music.stop(); sfx.stairs(); toast('LEVEL-'+curScr.dungeon);
   } else if (ch==='C' && curScr.cave && !state._caveShown){
     state._caveShown=true; toast(curScr.cave);
   }
@@ -539,7 +585,7 @@ function screenBG(sc,sr,phase){
   bgCache[ck]=c; return c;
 }
 
-function drawSpriteAt(img, x, y){ ctx.drawImage(img, Math.round(x), Math.round(y+PLAY_Y)); }
+function drawSpriteAt(img, x, y){ const o=img.outlined||0; ctx.drawImage(img, Math.round(x)-o, Math.round(y+PLAY_Y)-o); }
 function drawSword(){
   if (player.atk<=0) return;
   const ext = player.atk>10 ? 8 : 13;
@@ -558,28 +604,33 @@ function drawSword(){
   }
 }
 function drawPlayer(){
-  if (player.inv>0 && (state.frame>>2)%2===0 && state.mode==='play') return;
+  let palSwap=null;
+  if (player.inv>0 && state.mode==='play'){ // hurt strobe: never invisible during i-frames
+    if (player.inv>56) palSwap='hurtW'; // brief full-white flash on impact
+    else palSwap=[null,'hurtR','hurtW','hurtO'][(state.frame>>1)%4];
+  }
   let name='link_down', flip=false;
   if (player.dir==='up') name='link_up';
   else if (player.dir==='left'){ name='link_side'; flip=true; }
   else if (player.dir==='right') name='link_side';
-  drawSpriteAt(sprite(name, flip), player.x, player.y);
+  drawSpriteAt(sprite(name, flip, palSwap), player.x, player.y);
   drawSword();
 }
 function drawEnemy(e){
-  if (e.inv>0 && (state.frame>>1)%2===0) return;
+  const hs = (e.inv>0 && (state.frame>>1)%2===0) ? 'hurtW' : null; // white flash instead of invisibility
   const def=e.def;
   const hidden = (def.behavior==='burrower'||def.behavior==='water') && e.phase==='under';
   if (hidden) return;
   const fi=(state.frame>>3)%2;
   const flip = e.dir==='left' || (def.behavior==='flyer' && (state.frame>>4)%2===0);
   if (e.phase==='rise'){ // emerging: draw bottom half
-    const img=enemySprite(e.type, fi, flip);
+    const img=enemySprite(e.type, fi, flip, hs);
+    const o=img.outlined||0;
     ctx.drawImage(img, 0, img.height/2, img.width, img.height/2,
-                  Math.round(e.x), Math.round(e.y+PLAY_Y+img.height/2), img.width, img.height/2);
+                  Math.round(e.x)-o, Math.round(e.y+PLAY_Y)-o+img.height/2, img.width, img.height/2);
     return;
   }
-  drawSpriteAt(enemySprite(e.type, fi, flip), e.x, e.y);
+  drawSpriteAt(enemySprite(e.type, fi, flip, hs), e.x, e.y);
 }
 function drawProjectile(p){
   const y=p.y+PLAY_Y;
@@ -712,6 +763,7 @@ function frame(){
   if (state.mode==='dead') drawDead();
   requestAnimationFrame(frame);
 }
+Music.init();
 enterScreen(START_SC, START_SR);
 requestAnimationFrame(frame);
 </script>
