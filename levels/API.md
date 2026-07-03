@@ -78,9 +78,16 @@ GameAPI.registerEnemy('l4_vire', {
 GameAPI.registerItem('l4_ladder', {
   sprite:'l4_ladder',
   toast:'YOU GOT THE LADDER',
+  major:true,           // optional: item-get ceremony (see below)
   onPickup(api){ api.player.l4_hasLadder=true; },
 });
 ```
+Set `major:true` for treasure-grade items (a level's signature power-up):
+on pickup the engine freezes gameplay for ~90 frames while Link holds the
+item overhead with sparkles — the same ceremony built-in majors (map,
+compass, boomerang, bow, raft, heart container, triforce) get. `onPickup`,
+sfx, and the toast still fire at the start of the pose. Leave it unset for
+currency-like consumables (keys, bombs, hearts stay instant).
 Special engine flag: `api.player.magicKey=true` makes all locked doors
 open without consuming keys (intended for a level-8-style magical key).
 

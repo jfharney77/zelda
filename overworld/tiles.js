@@ -36,7 +36,9 @@
     g.fillRect(x+10, y+12, 2, 2);
   }
 
-  // Full water fill with phase-alternating wave highlights
+  // Full water fill with a 4-phase flowing wave pattern.
+  // phase is 0-3; highlight dashes advance 4px per phase (consistent flow
+  // direction via hashing), a deeper-blue cluster drifts the opposite way.
   function water(g, x, y, phase){
     g.fillStyle = BLUD;
     g.fillRect(x, y, 16, 16);
@@ -44,14 +46,27 @@
     // broad blue bands over the deep base
     g.fillRect(x, y+2,  16, 4);
     g.fillRect(x, y+10, 16, 4);
-    // shimmering crests alternate with phase
+    // 2px-tall highlight dashes advancing 4px per phase — rivers read as flow
     g.fillStyle = WHT;
-    if (phase){
-      g.fillRect(x+2,  y+2,  4, 2);
-      g.fillRect(x+10, y+10, 4, 2);
-    } else {
-      g.fillRect(x+8,  y+2,  4, 2);
-      g.fillRect(x+2,  y+10, 4, 2);
+    for (var row = 0; row < 2; row++){
+      var yy = y + 2 + row*8;
+      var hx = (((x*7 + yy*13 + phase*4) % 16) + 16) % 16;
+      var w  = Math.min(4, 16 - hx);
+      g.fillRect(x + hx, yy, w, 2);
+      if (w < 4) g.fillRect(x, yy, 4 - w, 2); // wrap within the tile
+    }
+    // deeper-blue pixel cluster drifting opposite the highlights
+    g.fillStyle = BLUD;
+    var dx = (((x*11 + y*5 - phase*4) % 16) + 16) % 16;
+    g.fillRect(x + dx, y + 6, 2, 2);
+    g.fillRect(x + ((dx + 2) % 16), y + 4, 2, 2);
+    g.fillRect(x + ((dx + 14) % 16), y + 8, 2, 2);
+    // lake glint: on phase 3 only, one 1px sun-sparkle at a hashed position
+    if (phase === 3){
+      g.fillStyle = WHT;
+      var gx = (((x*3 + y*7)  % 14) + 14) % 14 + 1;
+      var gy = (((x*5 + y*11) % 14) + 14) % 14 + 1;
+      g.fillRect(x + gx, y + gy, 1, 1);
     }
   }
 
@@ -255,23 +270,29 @@
     } },
 
     'F': { solid:true, draw:function(g,x,y,phase){
-      // waterfall: vertical white/blue streaks alternating with phase
+      // waterfall: vertical white/blue streaks; the foam gap pattern shifts
+      // DOWN 4px each phase (0-3) so the water visibly falls
       g.fillStyle = BLUD;
       g.fillRect(x, y, 16, 16);
       g.fillStyle = BLU;
       g.fillRect(x+2,  y, 4, 16);
       g.fillRect(x+8,  y, 2, 16);
       g.fillRect(x+12, y, 2, 16);
-      // falling foam streaks; offset flips with phase for motion
+      // falling foam streaks: staggered starts, descending 4px per phase
       g.fillStyle = WHT;
-      var off = phase ? 4 : 0;
-      g.fillRect(x+2,  y+off,        2, 4);
-      g.fillRect(x+6,  y+((off+8)%16), 2, 4);
-      g.fillRect(x+10, y+((off+4)%16), 2, 4);
-      g.fillRect(x+14, y+((off+12)%16),2, 4);
-      // churn at the base
-      g.fillRect(x+4,  y+14, 2, 2);
-      g.fillRect(x+10, y+14, 2, 2);
+      var off = (phase*4) % 16;
+      g.fillRect(x+2,  y+off,           2, 4);
+      g.fillRect(x+6,  y+((off+8)%16),  2, 4);
+      g.fillRect(x+10, y+((off+4)%16),  2, 4);
+      g.fillRect(x+14, y+((off+12)%16), 2, 4);
+      // splash pixels at the base, alternating positions
+      if (phase % 2){
+        g.fillRect(x+2,  y+14, 2, 2);
+        g.fillRect(x+12, y+14, 2, 2);
+      } else {
+        g.fillRect(x+6,  y+14, 2, 2);
+        g.fillRect(x+10, y+14, 2, 2);
+      }
     } },
   };
 })();

@@ -59,7 +59,10 @@ window.OW_TILES = {
 };
 ```
 - `g` is a 2D context; draw exactly within the 16x16 cell; no images, no async.
-- `phase` is 0 or 1 — use it to animate water/waterfall (two-frame shimmer).
+- `phase` is 0–3 — a 4-step animation cycle used by water/waterfall (flowing
+  highlights, descending waterfall streaks, phase-3 lake glint). Backward
+  compatible: tiles that only care about a 2-step shimmer can use `phase % 2`,
+  and tiles that ignore `phase` must render identically for all four values.
 - Style: NES-like overworld palette (tan ground, green trees, brown rock,
   blue water, pale sand), chunky pixels (2px blocks read well). `D` and `C`
   draw as a black cave mouth in rock. Original art, drawn from scratch.

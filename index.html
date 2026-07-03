@@ -143,6 +143,21 @@ link_side2:[
 "......ggg.......",
 "......hh.hh.....",
 ],
+link_hold:[  // item-get pose: facing camera, both arms raised, hands meeting overhead
+"......ffff......",
+".....f....f.....",
+"....f.hhhh.f....",
+"....fhhhhhhf....",
+".....fkffkf.....",
+".....ffffff.....",
+"....gggggggg....",
+"....gggggggg....",
+"....gggggggg....",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".....hh..hh.....",
+],
 link_atk_down:[  // attack pose: arm thrust down (hand cols 6-7), body leaned 1px into the swing
 "................",
 "......hhhh......",
@@ -725,10 +740,10 @@ function lockId(key, side){
 function freshLvl(){ return { visited:new Set(), cleared:new Set(), taken:new Set(),
   opened:new Set(), bossDead:false, hasMap:false, hasCompass:false }; }
 const state = {
-  mode:'title',                 // title | play | scroll | dying | dead | levelclear | win
+  mode:'title',                 // title | play | scroll | dying | dead | itemget | levelclear | win
   room: ENTRANCE,
   lvls:{1:freshLvl(),2:freshLvl(),3:freshLvl()},
-  frame:0, msg:null, msgTimer:0, deathT:0,
+  frame:0, msg:null, msgTimer:0, deathT:0, itemGet:null, itemT:0,
 };
 setLevel(1);
 const player = {
@@ -935,6 +950,20 @@ function updateDying(){
 const BOSS_TYPES=['aquamentus','dodongo','manhead'];
 const ENEMY_DEFS={}, ITEM_DEFS={};   // filled by levels/levelN.js plugins
 function isBossType(t){ return BOSS_TYPES.includes(t) || !!(ENEMY_DEFS[t]&&ENEMY_DEFS[t].boss); }
+// sword/beam recoil (HIT_DETECTION_SPEC): shove a surviving enemy one tile
+// along the strike axis when it lines up with Link's row/column and the
+// space behind it is open. Bosses, group-anchored parts, and plugin
+// enemies flagged noKnockback never flinch.
+function applyKnockback(e){
+  const def=ENEMY_DEFS[e.type];
+  if (isBossType(e.type) || e.type==='manhead' || e.type==='bubble') return;
+  if (e.grp || e.seg || (def && def.noKnockback)) return;
+  if (e.type==='wallmaster' && e.phase!=='crawl') return;
+  const [dx,dy]=DIRV[player.dir];
+  const perp = dx ? Math.abs((e.y+e.h/2)-(player.y+8)) : Math.abs((e.x+e.w/2)-(player.x+8));
+  if (perp >= 8) return; // glancing hit — no shove
+  e.kb={dx:dx*4, dy:dy*4, frames:4};
+}
 function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
   if (e.inv>0) return false;
   if (e.type==='bubble') return false;                       // untouchable
@@ -949,6 +978,7 @@ function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
     if (e.dir===opp[player.dir]){ e.inv=12; sfx.hit(); return false; } // shield blocks frontal hits
   }
   e.hp-=dmg; e.inv=20; sfx.hit();
+  if (e.hp>0 && (src==='sword'||src==='beam')) applyKnockback(e);
   if (e.hp<=0){
     effects.push({type:'poof', x:e.x, y:e.y, t:16});
     enemies.splice(enemies.indexOf(e),1);
@@ -988,6 +1018,9 @@ function onEnemiesMaybeCleared(){
 }
 
 // ---------------- items ----------------
+// major items (treasure, not currency) trigger the ~90-frame hold-overhead pose
+const MAJOR_ITEMS = new Set(['map','compass','boomerang','magboomerang','bow','raft','heartcontainer','triforce']);
+function isMajorItem(t){ return MAJOR_ITEMS.has(t) || !!(ITEM_DEFS[t] && ITEM_DEFS[t].major); }
 function pickup(it){
   const key=state.room;
   switch(it.type){
@@ -1003,8 +1036,8 @@ function pickup(it){
     case 'heart': player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart(); break;
     case 'triforce':
       Music.stop(); sfx.win(); player.hp=player.maxhp;
-      state.mode = (LVL<maxLvl()) ? 'levelclear' : 'win';
-      return;
+      toast('YOU GOT A TRIFORCE FRAGMENT!');
+      break; // levelclear/win entered when the item-get pose ends
     default: {
       const def=ITEM_DEFS[it.type];
       if (def){
@@ -1016,6 +1049,7 @@ function pickup(it){
     }
   }
   floorItems.splice(floorItems.indexOf(it),1);
+  if (isMajorItem(it.type)){ state.mode='itemget'; state.itemGet=it.type; state.itemT=0; }
 }
 function toast(m){ state.msg=m; state.msgTimer=120; }
 
@@ -1174,6 +1208,15 @@ function updateEnemies(){
   for(const e of [...enemies]){
     if (e.inv>0) e.inv--;
     if (e.stun>0){ e.stun--; continue; }
+    if (e.kb && e.kb.frames>0){ // sword recoil: stagger back, stop flush at solids
+      const nx=e.x+e.kb.dx, ny=e.y+e.kb.dy;
+      const inRoom = nx>=2*TILE-2 && nx+e.w<=(COLS-2)*TILE+2 &&
+                     ny>=2*TILE-2 && ny+e.h<=(ROWS-2)*TILE+2;
+      if (inRoom && !rectSolid(nx,ny,e.w,e.h)){ e.x=nx; e.y=ny; e.kb.frames--; }
+      else e.kb.frames=0;
+      if (e.kb.frames<=0) e.kb=null;
+      continue; // staggered: no AI this frame
+    }
     e.t++;
     switch(e.type){
       case 'keese': {
@@ -1542,6 +1585,21 @@ function drawPlayer(){
                  player.x, player.y, player.dir==='left');
     return;
   }
+  if (state.mode==='itemget'){ // hold the treasure overhead
+    drawSpriteAt('link_hold', player.x, player.y);
+    const bob=(state.frame>>3)%2;
+    const ix=player.x, iy=player.y-20+bob; // 16px item sprite, bottom edge 4px above the hands
+    const alias={magboomerang:'boomerang_m', heartcontainer:'heartbig'};
+    const def=ITEM_DEFS[state.itemGet];
+    drawSpriteAt((def && def.sprite) || alias[state.itemGet] || state.itemGet, ix, iy);
+    ctx.fillStyle='#fff'; // sparkle pixels orbiting the item (triforce-style flicker)
+    for(let i=0;i<4;i++){
+      if ((state.frame>>3)%2===i%2) continue;
+      const a=state.frame*0.06 + i*Math.PI/2;
+      ctx.fillRect(Math.round(ix+7+Math.cos(a)*11), PLAY_Y+Math.round(iy+7+Math.sin(a)*9), 2, 2);
+    }
+    return;
+  }
   let palSwap=null;
   if (player.inv>0 && state.mode==='play'){ // hurt strobe: never invisible during i-frames
     if (player.inv>56) palSwap='hurtW'; // brief full-white flash on impact
@@ -1767,6 +1825,12 @@ function frame(){
   state.frame++;
   if (state.msgTimer>0) state.msgTimer--;
 
+  if (state.mode==='itemget'){ // gameplay frozen: no updates, just the pose timer
+    if (++state.itemT>=90){
+      const t=state.itemGet; state.itemGet=null;
+      state.mode = t==='triforce' ? (LVL<maxLvl() ? 'levelclear' : 'win') : 'play';
+    }
+  }
   if (state.mode==='title'){ drawTitle(); requestAnimationFrame(frame); return; }
   if (state.mode==='levelclear'){ drawLevelClear(); requestAnimationFrame(frame); return; }
   if (state.mode==='win'){ drawWin(); requestAnimationFrame(frame); return; }

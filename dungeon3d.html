@@ -576,9 +576,7 @@ function render(){
       if(!solids[ty][tx]) continue;
       const perim=isBasePerim(tx,ty);
       const outer= tx===0||tx===COLS-1||ty===0||ty===ROWS-1;
-      // south wall stays low so it never hides the player on the bottom rows
-      const south = ty>=ROWS-2 && perim;
-      const hgt= perim ? (south ? (outer?15:10) : (outer?30:21)) : 13;
+      const hgt= perim ? (outer?30:21) : 13;
       cubes.push({tx, hgt, perim});
     }
     cubes.sort((a,b)=>Math.abs(b.tx+0.5-8)-Math.abs(a.tx+0.5-8));
@@ -595,10 +593,15 @@ function render(){
       const fr = kind==='locked' ? '#8a6a1a' : kind==='boss' ? '#7a2020' : GFRONT;
       drawBox(7*TILE-4, 9*TILE+4, 0, 26, 21, 30, GTOP, fr, GSIDE, false);
     }
-    // 4) entities standing in this row
-    const rowEnts=entities.filter(e=>Math.floor(e.py/TILE)===ty).sort((a,b)=>a.py-b.py);
-    for(const e of rowEnts) e.draw();
+    // 4) entities standing in this row (bottom rows are deferred past the
+    //    south wall so it never hides the player — diorama cutaway cheat)
+    if(ty<ROWS-3){
+      const rowEnts=entities.filter(e=>Math.floor(e.py/TILE)===ty).sort((a,b)=>a.py-b.py);
+      for(const e of rowEnts) e.draw();
+    }
   }
+  const lateEnts=entities.filter(e=>Math.floor(e.py/TILE)>=ROWS-3).sort((a,b)=>a.py-b.py);
+  for(const e of lateEnts) e.draw();
 
   // title + labels
   ctx.textAlign='center'; ctx.fillStyle='#f8f8f8'; ctx.font='bold 16px monospace';

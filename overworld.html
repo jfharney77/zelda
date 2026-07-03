@@ -433,9 +433,20 @@ function updateDying(){
   for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
   if (t>=140) state.mode='dead';
 }
+// sword/beam recoil (HIT_DETECTION_SPEC): shove a surviving enemy one tile
+// back when it lines up with Link's row/column and the ground behind is open.
+function applyKnockback(e){
+  const b=e.def.behavior;
+  if (b==='water' || (b==='burrower' && e.phase!=='up')) return; // anchored to their element
+  const [dx,dy]=DIRV[player.dir];
+  const perp = dx ? Math.abs((e.y+7)-(player.y+8)) : Math.abs((e.x+7)-(player.x+8));
+  if (perp >= 8) return; // glancing hit — no shove
+  e.kb={dx:dx*4, dy:dy*4, frames:4};
+}
 function hurtEnemy(e, dmg){
   if (e.inv>0 || enemyUntouchable(e)) return false;
   e.hp-=dmg; e.inv=20; sfx.hit();
+  if (e.hp>0) applyKnockback(e);
   if (e.hp<=0){
     effects.push({type:'poof', x:e.x, y:e.y, t:16});
     enemies.splice(enemies.indexOf(e),1);
@@ -566,6 +577,14 @@ function updateEnemies(){
   for(const e of [...enemies]){
     if (e.inv>0) e.inv--;
     if (e.stun>0){ e.stun--; continue; }
+    if (e.kb && e.kb.frames>0){ // sword recoil: stagger back, stop flush at solids
+      const nx=e.x+e.kb.dx, ny=e.y+e.kb.dy;
+      const onScreen = nx>=4 && nx<=COLS*TILE-18 && ny>=4 && ny<=ROWS*TILE-18;
+      if (onScreen && !rectSolid(nx,ny,14,14)){ e.x=nx; e.y=ny; e.kb.frames--; }
+      else e.kb.frames=0;
+      if (e.kb.frames<=0) e.kb=null;
+      continue; // staggered: no AI this frame
+    }
     e.t++;
     const def=e.def;
     switch(def.behavior){
@@ -679,10 +698,21 @@ function updateProjectiles(){
 }
 
 // ---------------- rendering ----------------
-const bgCache={};
+// Screen backgrounds cached per screen with 4 water-animation phase variants.
+// Map insertion order doubles as LRU recency; evicting a screen drops all 4 phases.
+const bgCache=new Map(); // "sc,sr" -> [canvas|null x4]
+const BG_CACHE_MAX=24;   // max cached screens
 function screenBG(sc,sr,phase){
-  const ck=sc+','+sr+'|'+phase;
-  if (bgCache[ck]) return bgCache[ck];
+  const key=sc+','+sr;
+  let entry=bgCache.get(key);
+  if (entry){
+    bgCache.delete(key); bgCache.set(key,entry); // refresh recency
+  } else {
+    entry=[null,null,null,null];
+    bgCache.set(key,entry);
+    if (bgCache.size>BG_CACHE_MAX) bgCache.delete(bgCache.keys().next().value); // evict LRU screen
+  }
+  if (entry[phase]) return entry[phase];
   const c=document.createElement('canvas'); c.width=COLS*TILE; c.height=ROWS*TILE;
   const g=c.getContext('2d');
   const scr=screenAt(sc,sr);
@@ -692,7 +722,7 @@ function screenBG(sc,sr,phase){
       tileDef(tileChar(scr,x,y)).draw(g, x*TILE, y*TILE, phase);
     }
   }
-  bgCache[ck]=c; return c;
+  entry[phase]=c; return c;
 }
 
 function drawSpriteAt(img, x, y){ const o=img.outlined||0; ctx.drawImage(img, Math.round(x)-o, Math.round(y+PLAY_Y)-o); }
@@ -859,7 +889,7 @@ function drawDead(){
 function frame(){
   state.frame++;
   if (state.msgTimer>0) state.msgTimer--;
-  const phase=(state.frame>>4)%2;
+  const phase=(state.frame>>3)%4;
 
   if (state.mode==='title'){ drawTitle(); requestAnimationFrame(frame); return; }
 
