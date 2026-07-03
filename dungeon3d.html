@@ -14,14 +14,41 @@
 <body>
 <canvas id="game" width="512" height="320"></canvas>
 <div id="note">
-  Arrows/WASD: walk &nbsp; 1/2/3: switch labyrinth &nbsp; M: music on/off<br>
-  3D explorer of the same labyrinths — all doors stand open here
-  (<span style="color:#d8b838">gold arch</span> = locked in the game,
-  <span style="color:#c04848">red arch</span> = boss door).
-  Faded items mark where clear-rewards drop.<br>
+  Arrows/WASD: walk &nbsp; Z/Space: sword &nbsp; 1-9: switch labyrinth &nbsp; M: music on/off<br>
+  The same nine labyrinths, playable in 3D — fight the rooms clear, collect keys
+  (<span style="color:#d8b838">gold arch</span> = locked door),
+  slay the boss (<span style="color:#c04848">red arch</span>), take the triforce to advance.
+  Faded items appear when their room is cleared.<br>
   <a href="index.html">&larr; play the 2D game</a> &nbsp;·&nbsp;
   <a href="overworld.html">overworld</a>
 </div>
+<script>
+// GameAPI shim: lets the 2D game's level plugins (levels 4-9) register their
+// layouts, sprites, and item/enemy metadata here without running their AI.
+window.PLUGIN={levels:{},sprites:{},enemies:{},items:{}};
+window.GameAPI=(function(){
+  const noop=()=>{}; const noopObj=new Proxy({},{get:()=>noop,set:()=>true});
+  return {
+    TILE:16, COLS:16, ROWS:11, PLAY_Y:56, PAL:{},
+    DIRV:{up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]},
+    randDir:()=>'up', rectSolid:()=>false, overlap:()=>false,
+    sfx:noopObj, beep:noop, toast:noop, drawSpriteAt:noop, sprite:noop,
+    hurtPlayer:noop, hurtEnemy:noop, placeItem:noop, fireball:noop,
+    ctx:noopObj, player:{}, enemies:[], projectiles:[], floorItems:[],
+    state:{frame:0}, LS:{}, LVL:0, keys:{},
+    registerLevel:(n,def)=>{ window.PLUGIN.levels[n]=def; },
+    registerSprites:(o)=>{ Object.assign(window.PLUGIN.sprites,o); },
+    registerEnemy:(t,d)=>{ window.PLUGIN.enemies[t]=d; },
+    registerItem:(t,d)=>{ window.PLUGIN.items[t]=d; },
+  };
+})();
+</script>
+<script src="levels/level4.js"></script>
+<script src="levels/level5.js"></script>
+<script src="levels/level6.js"></script>
+<script src="levels/level7.js"></script>
+<script src="levels/level8.js"></script>
+<script src="levels/level9.js"></script>
 <script>
 "use strict";
 // ============================================================
@@ -95,6 +122,7 @@ bombs:[".......k........","......k.........",".....bbbb.......","....bbbbbb.....
 raft:["................","...hhhhhhhhhh...","...h.h.h.h.h....","...hhhhhhhhhh...","...h.h.h.h.h....","...hhhhhhhhhh..."],
 manhead:[".....rrrrrr.....","....rrrrrrrr....","...rrwrrrrwrr...","...rrrrrrrrrr...","...rrwrwwrwrr...","....rrrrrrrr....",".....rrrrrr.....","......dddd......"],
 manbody:["......dddd......","....dddddddd....","...dddddddddd...","...dddddddddd...","....dddddddd....","......dddd......"],
+heart:["..rr..rr..",".rrrrrrrr.",".rrrrrrrr.","..rrrrrr..","...rrrr...","....rr...."],
 dodongo:["........dddddddddd......",".....dddddddddddddd.....","...dddkddddddddddddd....","..ydddddddddddddddddd...",".yydddddddddddddddddd...","..ydddddddddddddddddd...","...ddddddddddddddddddd..","....ddd..dddd..ddd..dd..","....dd...dd....dd...dd.."],
 aquamentus:["..............dddd..yy..........",".............ddddddyy...........","............dddddddy............","...........ddkdddddd............","..........ddddddddddd...........",".....rrr.ddddddddddddd..........","......r.dddddddddddddddd........",".......ddddddddddddddddddd......","......ddyyddddddddddddddddd.....",".....ddyyyydddddddddddddddd.....","....ddyyyyyddddddddddddddddd....","....ddyyyyyddddddddddddddddd....",".....ddyyyddddddddddddddddd.....","......ddddddddddddddddddddd.....",".......ddddddddddddddddddd......","........dddddddddddddddd........",".........dddd......dddd.........","........ddddd......ddddd........","........ddd..........ddd........"],
 };
@@ -152,17 +180,28 @@ const LEVELS = {
   }},
 };
 
+// pull in the plugin labyrinths (levels 4-9) and their art
+for(const n of Object.keys(window.PLUGIN.levels)) LEVELS[n]=window.PLUGIN.levels[n];
+Object.assign(SPR, window.PLUGIN.sprites);
+const EDEFS=window.PLUGIN.enemies, IDEFS=window.PLUGIN.items;
+function maxLvl(){ return Math.max(...Object.keys(LEVELS).map(Number)); }
+
 let LVL=1, L=LEVELS[1], R=L.rooms;
 function neighbors(key){
   const [c,r]=key.split(',').map(Number);
   return { N:c+','+(r-1), S:c+','+(r+1), W:(c-1)+','+r, E:(c+1)+','+r };
 }
+function lockId(key,side){ return [key, neighbors(key)[side]].sort().join('~'); }
 function doorKind(key, side){   // 'wall' | 'open' | 'locked' | 'boss'
   if (key==='basement') return 'wall';
   const room=R[key]; if(!room) return 'wall';
   const nb=neighbors(key)[side]; if(!R[nb]) return 'wall';
-  if ((side==='N'&&room.lockN) || (side==='S'&&R[nb].lockN)) return 'locked';
-  if ((key===L.bossRoom&&side==='N') || (key===L.triforceRoom&&side==='S')) return 'boss';
+  if ((side==='N'&&room.lockN) || (side==='S'&&R[nb].lockN)){
+    if (!gs.opened.has(lockId(key,side))) return 'locked';
+  }
+  if ((key===L.bossRoom&&side==='N') || (key===L.triforceRoom&&side==='S')){
+    if (!gs.bossDead) return 'boss';
+  }
   return 'open';
 }
 
@@ -173,10 +212,11 @@ function buildSolids(key){
   for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)
     if (x<2||x>=COLS-2||y<2||y>=ROWS-2) solid[y][x]=true;
   const cut=c=>c.forEach(([x,y])=>solid[y][x]=false);
-  if(doorKind(key,'N')!=='wall') cut([[7,0],[8,0],[7,1],[8,1]]);
-  if(doorKind(key,'S')!=='wall') cut([[7,ROWS-1],[8,ROWS-1],[7,ROWS-2],[8,ROWS-2]]);
-  if(doorKind(key,'W')!=='wall') cut([[0,4],[0,5],[0,6],[1,4],[1,5],[1,6]]);
-  if(doorKind(key,'E')!=='wall') cut([[COLS-1,4],[COLS-1,5],[COLS-1,6],[COLS-2,4],[COLS-2,5],[COLS-2,6]]);
+  // only truly open doors are passable — locked/boss doors stay solid until opened
+  if(doorKind(key,'N')==='open') cut([[7,0],[8,0],[7,1],[8,1]]);
+  if(doorKind(key,'S')==='open') cut([[7,ROWS-1],[8,ROWS-1],[7,ROWS-2],[8,ROWS-2]]);
+  if(doorKind(key,'W')==='open') cut([[0,4],[0,5],[0,6],[1,4],[1,5],[1,6]]);
+  if(doorKind(key,'E')==='open') cut([[COLS-1,4],[COLS-1,5],[COLS-1,6],[COLS-2,4],[COLS-2,5],[COLS-2,6]]);
   if(room.tmpl==='blocks') for(const [x,y] of [[5,4],[5,5],[5,6],[10,4],[10,5],[10,6]]) solid[y][x]=true;
   if(room.tmpl==='boss')   for(const [x,y] of [[3,3],[3,7],[12,3],[12,7]]) solid[y][x]=true;
   if(room.tmpl==='stairs') for(const [x,y] of [[4,4],[4,6],[6,4],[6,6]]) solid[y][x]=true;
@@ -202,7 +242,15 @@ function mulberry32(a){ return function(){ a|=0; a=(a+0x6D2B79F5)|0;
 function hash(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
 
 let roomKey, solids, enemies=[], items=[], frame=0, fade=0;
-const player={ x:120, y:140, dir:'up', moving:false };
+let mode='play';                 // play | dead | win
+let msg=null, msgTimer=0;
+function toast(m){ msg=m; msgTimer=130; }
+const player={ x:120, y:140, dir:'up', moving:false, hp:6, maxhp:6, inv:0, atk:0 };
+function freshGS(){ return { opened:new Set(), cleared:new Set(), taken:new Set(),
+                             bossDead:false, keys:0 }; }
+let gs=freshGS();
+function overlap(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y; }
+const HP_TABLE={keese:1,gel:1,zol:1,rope:1,stalfos:2,goriya:2,darknut:3,wallmaster:2,bubble:1};
 
 const FLYERS={keese:1,bubble:1};
 function spawnRoom(key, fromSide){
@@ -213,15 +261,22 @@ function spawnRoom(key, fromSide){
   const openTiles=[];
   for(let ty=3;ty<=7;ty++)for(let tx=3;tx<=12;tx++) if(!solids[ty][tx]) openTiles.push([tx,ty]);
   const takeTile=()=>openTiles.length?openTiles.splice(Math.floor(rng()*openTiles.length),1)[0]:[7,5];
-  for(const t of room.enemies||[]){
-    if (t==='aquamentus'){ enemies.push({t,x:11.5*TILE,y:5.5*TILE,vx:0,vy:0,boss:true}); continue; }
-    if (t==='dodongo'||t==='manhandla'){ enemies.push({t,x:8*TILE,y:5.5*TILE,vx:0.15,vy:0,boss:true}); continue; }
-    const [tx,ty]=takeTile();
-    const a=rng()*Math.PI*2, sp=(FLYERS[t]?0.35:0.22);
-    enemies.push({t,x:tx*TILE+8,y:ty*TILE+8,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,ph:rng()*6.28});
+  const isBossRoom = key===L.bossRoom;
+  if (!(isBossRoom && gs.bossDead) && !gs.cleared.has(key)){
+    for(const t of room.enemies||[]){
+      if (t==='aquamentus'){ enemies.push({t,x:11.5*TILE,y:5.5*TILE,vx:0,vy:0,boss:true,hp:8}); continue; }
+      if (t==='dodongo'||t==='manhandla'){ enemies.push({t,x:8*TILE,y:5.5*TILE,vx:0.15,vy:0,boss:true,hp:8}); continue; }
+      const [tx,ty]=takeTile();
+      const a=rng()*Math.PI*2, sp=(FLYERS[t]?0.35:0.22);
+      enemies.push({t,x:tx*TILE+8,y:ty*TILE+8,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,ph:rng()*6.28,
+                    boss:isBossRoom, hp: isBossRoom?8:(HP_TABLE[t]||(EDEFS[t]?3:1))});
+    }
   }
-  if (room.item)  items.push({t:room.item, x:8*TILE, y:room.tmpl==='basement'?5.5*TILE:4.5*TILE, hover:room.item!=='triforce'});
-  if (room.drop)  items.push({t:room.drop==='bombs'?'bombs':room.drop, x:11.5*TILE, y:6.5*TILE, hover:true, ghost:true});
+  if (room.item && !gs.taken.has(key+'|'+room.item))
+    items.push({t:room.item, x:8*TILE, y:room.tmpl==='basement'?5.5*TILE:4.5*TILE, hover:room.item!=='triforce'});
+  if (room.drop && !gs.taken.has(key+'|'+room.drop))
+    items.push({t:room.drop==='bombs'?'bombs':room.drop, x:11.5*TILE, y:6.5*TILE, hover:true,
+                ghost:!gs.cleared.has(key)});
   // place player
   if (fromSide==='N') { player.x=7.5*TILE; player.y=2.2*TILE; }
   else if (fromSide==='S') { player.x=7.5*TILE; player.y=(ROWS-2.6)*TILE; }
@@ -231,16 +286,23 @@ function spawnRoom(key, fromSide){
   else { player.x=7.5*TILE; player.y=(ROWS-3)*TILE; }
   fade=14;
 }
-function setLevel(n){ LVL=n; L=LEVELS[n]; R=L.rooms; spawnRoom(L.entrance,null); }
+function setLevel(n){
+  LVL=n; L=LEVELS[n]; R=L.rooms; gs=freshGS();
+  player.hp=6; player.maxhp=6; player.inv=0; player.atk=0; mode='play';
+  spawnRoom(L.entrance,null);
+}
 
 // ---------------- input ----------------
 const keys={};
 window.addEventListener('keydown',e=>{
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
   keys[e.key.toLowerCase()]=true;
-  if(e.key==='1') setLevel(1);
-  if(e.key==='2') setLevel(2);
-  if(e.key==='3') setLevel(3);
+  const d=parseInt(e.key,10);
+  if(d>=1 && d<=9 && LEVELS[d]) setLevel(d);
+  if(e.key==='Enter'){
+    if(mode==='dead') setLevel(LVL);
+    else if(mode==='win') setLevel(1);
+  }
   if(e.key.toLowerCase()==='m') toggleMusic();
 });
 window.addEventListener('keyup',e=>{ keys[e.key.toLowerCase()]=false; });
@@ -253,10 +315,76 @@ function toggleMusic(){
   if(musicOn) music.play().catch(()=>{ musicOn=false; });
   else music.pause();
 }
+// tiny synth for combat feedback (same voice as the 2D game)
+let AC=null;
+function beep(freq,dur,type,vol,slide){
+  type=type||'square'; vol=vol||0.12; slide=slide||0;
+  try{
+    if(!AC) AC=new (window.AudioContext||window.webkitAudioContext)();
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type; o.frequency.value=freq;
+    if(slide) o.frequency.linearRampToValueAtTime(freq+slide, AC.currentTime+dur);
+    g.gain.setValueAtTime(vol, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime+dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(); o.stop(AC.currentTime+dur);
+  }catch(e){}
+}
+const sfx={
+  sword(){ beep(880,0.08,'square',0.1,-300); },
+  hit(){ beep(200,0.08,'square',0.12,-80); },
+  hurt(){ beep(140,0.25,'sawtooth',0.15,-60); },
+  die(){ [400,350,300,250,180].forEach((f,i)=>setTimeout(()=>beep(f,0.12,'sawtooth',0.12),i*100)); },
+  key(){ beep(1046,0.09); setTimeout(()=>beep(1318,0.12),90); },
+  item(){ [523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,0.12,'square',0.1),i*110)); },
+  win(){ [523,587,659,784,880,1046,1318].forEach((f,i)=>setTimeout(()=>beep(f,0.18,'square',0.1),i*140)); },
+  unlock(){ beep(700,0.06); setTimeout(()=>beep(900,0.1),70); },
+};
 
 // ---------------- update ----------------
+function swordRect(){
+  const cx=player.x+8, cy=player.y+13, len=16, wid=10;
+  switch(player.dir){
+    case 'up':    return {x:cx-wid/2, y:cy-4-len, w:wid,   h:len+4};
+    case 'down':  return {x:cx-wid/2, y:cy,       w:wid,   h:len};
+    case 'left':  return {x:cx-len-4, y:cy-wid/2-4, w:len+4, h:wid+4};
+    case 'right': return {x:cx+2,     y:cy-wid/2-4, w:len+2, h:wid+4};
+  }
+}
+function tryUnlock(dx,dy){
+  if(gs.keys<=0 || roomKey==='basement') return;
+  const fb={x:player.x-1, y:player.y+2, w:18, h:16};
+  const rects={N:{x:7*TILE,y:-4,w:2*TILE,h:2*TILE+4,dx:0,dy:-1},
+               S:{x:7*TILE,y:(ROWS-2)*TILE,w:2*TILE,h:2*TILE+4,dx:0,dy:1},
+               W:{x:-4,y:4*TILE,w:2*TILE+4,h:3*TILE,dx:-1,dy:0},
+               E:{x:(COLS-2)*TILE,y:4*TILE,w:2*TILE+4,h:3*TILE,dx:1,dy:0}};
+  for(const side in rects){
+    const r=rects[side];
+    if(doorKind(roomKey,side)!=='locked') continue;
+    if(!overlap(fb,r)) continue;
+    if((r.dx && Math.sign(dx)===r.dx) || (r.dy && Math.sign(dy)===r.dy)){
+      gs.keys--; gs.opened.add(lockId(roomKey,side));
+      solids=buildSolids(roomKey); sfx.unlock(); toast('THE DOOR OPENS');
+      return;
+    }
+  }
+}
+function niceName(t){ return t.replace(/^l\d+_/,'').replace(/_/g,' ').toUpperCase(); }
+function onRoomMaybeCleared(){
+  if(enemies.some(e=>e.t!=='bubble')) return;
+  const room=R[roomKey];
+  if(roomKey===L.bossRoom && !gs.bossDead){
+    gs.bossDead=true; solids=buildSolids(roomKey);
+    player.hp=player.maxhp; sfx.win(); toast('THE BEAST IS SLAIN! THE WAY OPENS');
+  }
+  if(!gs.cleared.has(roomKey)){
+    gs.cleared.add(roomKey);
+    for(const it of items) it.ghost=false;   // clear-reward becomes real
+  }
+}
 function update(){
-  frame++; if(fade>0) fade--;
+  frame++; if(fade>0) fade--; if(msgTimer>0) msgTimer--;
+  if(mode!=='play') return;
   const SPD=1.4; let dx=0,dy=0;
   if(keys['arrowup']||keys['w']) dy-=SPD;
   if(keys['arrowdown']||keys['s']) dy+=SPD;
@@ -270,6 +398,40 @@ function update(){
   const hb={w:10,h:8,ox:3,oy:6};
   if(dx&&!rectSolid(player.x+hb.ox+dx,player.y+hb.oy,hb.w,hb.h)) player.x+=dx;
   if(dy&&!rectSolid(player.x+hb.ox,player.y+hb.oy+dy,hb.w,hb.h)) player.y+=dy;
+  if(dx||dy) tryUnlock(dx,dy);
+
+  // sword
+  if(player.atk>0) player.atk--;
+  else if((keys['z']||keys[' ']) && !player._ah){
+    player.atk=14; player._hitset=new Set(); sfx.sword();
+  }
+  player._ah=!!(keys['z']||keys[' ']);
+  if(player.atk>4 && player._hitset){
+    const sr=swordRect();
+    for(const e of [...enemies]){
+      if(e.t==='bubble' || player._hitset.has(e)) continue;
+      if(overlap(sr,{x:e.x-7,y:e.y-7,w:14,h:14})){
+        player._hitset.add(e); e.hp--; e.flash=10; sfx.hit();
+        if(e.hp<=0){ enemies.splice(enemies.indexOf(e),1); onRoomMaybeCleared(); }
+      }
+    }
+  }
+
+  // pickups
+  const fb={x:player.x+hb.ox, y:player.y+hb.oy, w:hb.w, h:hb.h};
+  for(const it of [...items]){
+    if(it.ghost) continue;
+    if(!overlap(fb,{x:it.x-8,y:it.y-8,w:16,h:16})) continue;
+    items.splice(items.indexOf(it),1);
+    gs.taken.add(roomKey+'|'+it.t);
+    if(it.t==='key'){ gs.keys++; sfx.key(); toast('YOU GOT A KEY'); }
+    else if(it.t==='triforce'){
+      sfx.win();
+      if(LVL<maxLvl()){ toast('ONWARD TO LEVEL '+(LVL+1)); setLevel(LVL+1); return; }
+      mode='win';
+    }
+    else { sfx.item(); toast('YOU GOT THE '+niceName(it.t)); }
+  }
 
   // room transitions through door gaps
   const room=R[roomKey], nb=roomKey==='basement'?null:neighbors(roomKey);
@@ -285,8 +447,9 @@ function update(){
   if(room.tmpl==='basement' && Math.abs(player.x+8-8*TILE)<8 && player.y+10>7.4*TILE)
     { spawnRoom(L.stairsRoom,null); player.x=5*TILE-8; player.y=5*TILE; }
 
-  // enemies wander
+  // enemies wander (with a light homing instinct)
   for(const e of enemies){
+    if(e.flash>0) e.flash--;
     if(e.t==='aquamentus') continue;
     e.x+=e.vx; e.y+=e.vy;
     const lo=e.boss?3.2*TILE:2.5*TILE, hix=e.boss?(COLS-4.5)*TILE:(COLS-3.5)*TILE, hiy=(ROWS-3.5)*TILE;
@@ -295,6 +458,19 @@ function update(){
     if(!e.boss && !FLYERS[e.t] && rectSolid(e.x-6,e.y-6,12,12)){ e.vx*=-1; e.vy*=-1; e.x+=e.vx*2; e.y+=e.vy*2; }
     if(Math.random()<0.006){ const a=Math.random()*6.28, sp=Math.hypot(e.vx,e.vy)||0.2;
       e.vx=Math.cos(a)*sp; e.vy=Math.sin(a)*sp; }
+    if(Math.random()<0.008){ // drift toward Link now and then
+      const a=Math.atan2(player.y+13-e.y, player.x+8-e.x), sp=Math.hypot(e.vx,e.vy)||0.22;
+      e.vx=Math.cos(a)*sp; e.vy=Math.sin(a)*sp;
+    }
+  }
+  // contact damage
+  if(player.inv>0) player.inv--;
+  else for(const e of enemies){
+    if(overlap(fb,{x:e.x-7,y:e.y-7,w:14,h:14})){
+      player.hp -= e.boss?2:1; player.inv=60; sfx.hurt();
+      if(player.hp<=0){ player.hp=0; mode='dead'; sfx.die(); }
+      break;
+    }
   }
 }
 
@@ -424,20 +600,64 @@ function render(){
 
   // title + labels
   ctx.textAlign='center'; ctx.fillStyle='#f8f8f8'; ctx.font='bold 16px monospace';
-  ctx.fillText('T H E   F I R S T   L A B Y R I N T H S', W/2, 26);
+  ctx.fillText('T H E   N I N E   L A B Y R I N T H S', W/2, 26);
   ctx.font='bold 11px monospace'; ctx.fillStyle='#4ec98b';
   const label = roomKey==='basement' ? 'LEVEL-'+LVL+'  '+L.name+' — BASEMENT'
                                      : 'LEVEL-'+LVL+'  '+L.name+'   ROOM '+roomKey;
   ctx.fillText(label, W/2, H-10);
 
-  if(fade>0){ ctx.fillStyle='rgba(0,0,0,'+(fade/14)+')'; ctx.fillRect(0,0,W,H); }
+  // HUD: hearts + keys (top-left)
+  for(let i=0;i<player.maxhp/2;i++){
+    const full = player.hp>=(i+1)*2, half = !full && player.hp===i*2+1;
+    heartAt(14+i*13, 14, full?'#f83030':half?'#a03030':'#3a1414', half);
+  }
+  ctx.textAlign='left'; ctx.font='bold 10px monospace'; ctx.fillStyle='#f8d038';
+  ctx.fillText('KEYS x'+gs.keys, 14, 40);
+  ctx.textAlign='center';
+
+  if(msgTimer>0 && msg){
+    ctx.font='bold 10px monospace'; ctx.fillStyle='#f8f8f8';
+    ctx.fillText(msg, W/2, H-26);
+  }
+  if(fade>0){ ctx.fillStyle='rgba(0,0,0,'+(fade/14)+')'; ctx.fillRect(0,40,W,H-70); }
+  if(mode==='dead'){
+    ctx.fillStyle='rgba(70,0,0,0.55)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#f8f8f8'; ctx.font='bold 16px monospace';
+    ctx.fillText('YOU HAVE FALLEN', W/2, H/2-8);
+    ctx.font='bold 10px monospace';
+    ctx.fillText('PRESS ENTER TO TRY LEVEL '+LVL+' AGAIN', W/2, H/2+14);
+  }
+  if(mode==='win'){
+    ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#f8d038'; ctx.font='bold 16px monospace';
+    ctx.fillText('THE TRIFORCE IS WHOLE AGAIN!', W/2, H/2-8);
+    ctx.fillStyle='#f8f8f8'; ctx.font='bold 10px monospace';
+    ctx.fillText('ALL NINE LABYRINTHS CONQUERED — ENTER TO BEGIN ANEW', W/2, H/2+14);
+  }
+}
+function heartAt(x,y,color,half){
+  ctx.fillStyle=color;
+  ctx.fillRect(x,y+1,4,4); ctx.fillRect(x+5,y+1,4,4);
+  ctx.fillRect(x,y+3,9,3); ctx.fillRect(x+1,y+6,7,2); ctx.fillRect(x+3,y+8,3,2);
+  if(half){ ctx.fillStyle='#3a1414'; ctx.fillRect(x+5,y,5,11); }
 }
 
 function drawPlayer(){
+  if(player.inv>0 && (frame>>2)%2===0 && mode==='play') return; // hurt flicker
   const name = player.dir==='up'?'link_up':player.dir==='down'?'link_down':'link_side';
   const flip = player.dir==='left';
   const bob = player.moving ? (Math.floor(frame/8)%2) : 0;
   voxSprite(name, player.x+8, player.y+13, {flip, lift:bob});
+  if(player.atk>0){ // wooden-sword stab
+    const ext = player.atk>10 ? 9 : 15;
+    const cx=player.x+8, cy=player.y+13;
+    let x0,x1,p0,p1;
+    if(player.dir==='up'){    x0=cx+2; x1=cx+4.5; p0=cy-4-ext; p1=cy-4; }
+    else if(player.dir==='down'){ x0=cx-4.5; x1=cx-2; p0=cy+2; p1=cy+2+ext; }
+    else if(player.dir==='left'){ x0=cx-6-ext; x1=cx-6; p0=cy-2; p1=cy+0.5; }
+    else { x0=cx+6; x1=cx+6+ext; p0=cy-2; p1=cy+0.5; }
+    drawBox(x0,x1,p0,p1,4.5,7.5,'#f0f0f8','#c8c8d8','#88889a',false);
+  }
 }
 function entFor(e){
   const py=e.y+7;
@@ -453,16 +673,20 @@ function entFor(e){
       voxSprite('manhead',e.x,py-9,{lift:3});   voxSprite('manhead',e.x,py+9,{lift:1});
       return;
     }
+    if(e.flash>0 && (frame>>1)%2===0) return; // hit flicker
     const flip = e.t==='aquamentus' ? false : (e.vx>0 && (e.t==='dodongo'||e.t==='rope'));
-    voxSprite(e.t, e.x, py, {flip, lift: FLYERS[e.t]?4:0,
-      scale: e.t==='aquamentus'?1.15 : e.t==='dodongo'?1.1 : 1});
+    // plugin enemies: fall back to their registered sprite name
+    const nm = SPR[e.t] ? e.t : (EDEFS[e.t]&&EDEFS[e.t].sprite&&SPR[EDEFS[e.t].sprite]) ? EDEFS[e.t].sprite : 'zol';
+    voxSprite(nm, e.x, py, {flip, lift: FLYERS[e.t]?4:0,
+      scale: e.t==='aquamentus'?1.15 : e.t==='dodongo'?1.1 : e.boss?1.15 : 1});
   }};
 }
 function itemEnt(it){
   const py=it.y+6;
   return { py, draw(){
     const lift = it.hover ? 3+Math.sin(frame/16)*1.5 : 0;
-    voxSprite(it.t, it.x, py, {lift, alpha: it.ghost?0.5:1});
+    const nm = SPR[it.t] ? it.t : (IDEFS[it.t]&&IDEFS[it.t].sprite&&SPR[IDEFS[it.t].sprite]) ? IDEFS[it.t].sprite : 'key';
+    voxSprite(nm, it.x, py, {lift, alpha: it.ghost?0.5:1});
     if(it.t==='triforce' && frame%50<25){
       const p=P(it.x, 14+lift, py-2);
       ctx.fillStyle='#fff'; ctx.fillRect(p[0]-1,p[1]-1,2,2);
@@ -485,8 +709,11 @@ function oldmanEnts(){
 }
 
 // ---------------- boot ----------------
-const q=new URLSearchParams(location.search).get('level');
-setLevel(q>='1'&&q<='3'?+q:1);
+const qs=new URLSearchParams(location.search);
+const q=parseInt(qs.get('level'),10);
+setLevel(LEVELS[q]?q:1);
+if(qs.get('room') && R[qs.get('room')]) spawnRoom(qs.get('room'),null);
+if(qs.get('f')) for(let i=0,n=+qs.get('f');i<n;i++) update(); // debug: pre-advance frames
 (function loop(){ update(); render(); requestAnimationFrame(loop); })();
 </script>
 </body>
