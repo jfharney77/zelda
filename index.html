@@ -14,7 +14,8 @@
 <canvas id="game" width="256" height="232"></canvas>
 <div id="note">
   Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; X: boomerang &nbsp; C: bomb &nbsp; M: music on/off &nbsp; Enter: start<br>
-  Original fan homage inspired by the classic first labyrinth. All pixel art drawn from scratch.
+  Original fan homage inspired by the classic first labyrinth. All pixel art drawn from scratch.<br>
+  <a href="dungeon3d.html" style="color:#4ec98b">Explore the labyrinths in 3D &rarr;</a>
 </div>
 <script>
 "use strict";
@@ -903,6 +904,11 @@ function startGame(){
     player.magicKey=false;
     for(const n of Object.keys(LEVELS)) state.lvls[n]=freshLvl();
     setLevel(1);
+    // direct-launch a dungeon: index.html?level=N (used by the overworld's dungeon mouths)
+    if (typeof location!=='undefined' && location.search){
+      const urlLvl = parseInt(new URLSearchParams(location.search).get('level'), 10);
+      if (LEVELS[urlLvl]) setLevel(urlLvl);
+    }
   } else {
     player.hp=Math.min(6, player.maxhp); // revive at current level's entrance
   }
