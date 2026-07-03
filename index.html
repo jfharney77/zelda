@@ -675,6 +675,8 @@ const LEVELS = {
    'basement':{name:'basement', tmpl:'basement', enemies:[], item:'bow'},
   }},
  2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null,
+  theme:{ wall:'#20a080', wallDark:'#0a4030', wallLight:'#48c8a4',
+          block:'#188868', floor:'#04241c', grid:'#083028' },
   rooms:{
    '2,5':{name:'entrance', tmpl:'plain',  enemies:[]},
    '1,5':{name:'horn-s',   tmpl:'blocks', enemies:['rope','rope','rope'], drop:'key'},
@@ -688,6 +690,8 @@ const LEVELS = {
    '2,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
   }},
  3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3',
+  theme:{ wall:'#c85820', wallDark:'#581c08', wallLight:'#e88040',
+          block:'#a04018', floor:'#200c08', grid:'#2c1410' },
   rooms:{
    '3,5':{name:'entrance', tmpl:'plain',  enemies:[]},
    '2,5':{name:'hook-s',   tmpl:'blocks', enemies:['zol','zol','zol','zol'], drop:'key'},
@@ -1468,27 +1472,32 @@ function updateScroll(){
 }
 
 // ---------------- rendering ----------------
-function renderRoomBG(key){
+// Per-dungeon color theme (see levels/API.md). Levels without a `theme` use this.
+const DEFAULT_THEME={ wall:'#2038ec', wallDark:'#0c1878', wallLight:'#4a5cff',
+                      block:'#3048f0', floor:'#0c0c2c', grid:'#101040' };
+function renderRoomBG(key, phase){
+  phase = phase?1:0; // two-phase ambient animation (wall torches)
   const c=document.createElement('canvas'); c.width=COLS*TILE; c.height=ROWS*TILE;
   const g=c.getContext('2d');
   const room=R[key];
-  const wallC='#2038ec', wallD='#0c1878', floorC='#0c0c2c', blockC='#2038ec';
+  const T=L.theme||DEFAULT_THEME;
+  const wallC=T.wall, wallD=T.wallDark, floorC=T.floor;
   // floor
   g.fillStyle=floorC; g.fillRect(0,0,c.width,c.height);
   // subtle floor grid
-  g.fillStyle='#101040';
+  g.fillStyle=T.grid;
   for(let y=2;y<ROWS-2;y++)for(let x=2;x<COLS-2;x++) if((x+y)%2===0) g.fillRect(x*TILE,y*TILE,TILE,TILE);
   const sol=buildSolids(key);
   for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
     const border = x<2||x>=COLS-2||y<2||y>=ROWS-2;
     if (sol[y][x]){
-      g.fillStyle = border? wallC : blockC;
+      g.fillStyle = wallC;
       g.fillRect(x*TILE,y*TILE,TILE,TILE);
       g.fillStyle = wallD;
       g.fillRect(x*TILE,y*TILE,TILE,2); g.fillRect(x*TILE,y*TILE,2,TILE);
-      g.fillStyle='#4a5cff';
+      g.fillStyle=T.wallLight;
       g.fillRect(x*TILE+2,y*TILE+2,TILE-4,TILE-4);
-      g.fillStyle= border? wallC : '#3048f0';
+      g.fillStyle= border? wallC : T.block;
       g.fillRect(x*TILE+4,y*TILE+4,TILE-8,TILE-8);
     } else if (border){
       // open doorway floor
@@ -1506,12 +1515,18 @@ function renderRoomBG(key){
     g.fillStyle='#666';
     for(let i=0;i<4;i++) g.fillRect(7*TILE, 3*TILE+i*4, 2*TILE-i*6, 3);
   }
+  // wall torches: boss and old-man rooms get flames at the four inner wall
+  // corners, flickering 1px between the two background phases
+  if (room.tmpl==='boss' || room.tmpl==='oldman'){
+    for(const [tx,ty] of [[2,2],[13,2],[2,8],[13,8]])
+      g.drawImage(sprite('flame'), tx*TILE, ty*TILE+5+((tx+ty+phase)%2));
+  }
   return c;
 }
 const bgCache={};
-function roomBG(key){
-  const ck = LVL+':'+key+'|'+['N','S','W','E'].map(s=>doorState(key,s)).join('');
-  if (!bgCache[ck]) bgCache[ck]=renderRoomBG(key);
+function roomBG(key, phase){
+  const ck = LVL+':'+key+':'+(phase?1:0)+'|'+['N','S','W','E'].map(s=>doorState(key,s)).join('');
+  if (!bgCache[ck]) bgCache[ck]=renderRoomBG(key, phase);
   return bgCache[ck];
 }
 
@@ -1847,19 +1862,20 @@ function frame(){
 
   // ---- draw ----
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  const bgPhase=(state.frame>>4)%2; // two-phase ambient background animation
   if (state.mode==='scroll' && scroll){
     const D=32, p=scroll.t/D;
     const dx = scroll.side==='W'?1:scroll.side==='E'?-1:0;
     const dy = scroll.side==='N'?1:scroll.side==='S'?-1:0;
     const ox = Math.round(dx*p*COLS*TILE), oy=Math.round(dy*p*ROWS*TILE);
-    ctx.drawImage(roomBG(scroll.from), ox, PLAY_Y+oy);
-    ctx.drawImage(roomBG(scroll.to), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+    ctx.drawImage(roomBG(scroll.from, bgPhase), ox, PLAY_Y+oy);
+    ctx.drawImage(roomBG(scroll.to, bgPhase), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
     drawDoors(ctx, scroll.from, ox, PLAY_Y+oy);
     drawDoors(ctx, scroll.to, ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
   } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
     ctx.fillStyle='#600000'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
   } else {
-    ctx.drawImage(roomBG(state.room), 0, PLAY_Y);
+    ctx.drawImage(roomBG(state.room, bgPhase), 0, PLAY_Y);
     drawDoors(ctx, state.room, 0, PLAY_Y);
     if (R[state.room].tmpl==='oldman') drawOldManRoom();
     for(const it of floorItems) drawItem(it);

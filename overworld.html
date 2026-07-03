@@ -719,7 +719,16 @@ function screenBG(sc,sr,phase){
   g.fillStyle='#000'; g.fillRect(0,0,c.width,c.height);
   if (scr){
     for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
-      tileDef(tileChar(scr,x,y)).draw(g, x*TILE, y*TILE, phase);
+      const self=tileChar(scr,x,y);
+      // Neighbor chars for edge-transition tiles. Off-screen neighbors count
+      // as "same as self" so screen edges don't sprout false shores/outlines.
+      const at=(dx,dy)=>{
+        const tx=x+dx, ty=y+dy;
+        return (tx<0||tx>=COLS||ty<0||ty>=ROWS) ? self : tileChar(scr,tx,ty);
+      };
+      const nb={N:at(0,-1), S:at(0,1), E:at(1,0), W:at(-1,0),
+                NE:at(1,-1), NW:at(-1,-1), SE:at(1,1), SW:at(-1,1)};
+      tileDef(self).draw(g, x*TILE, y*TILE, phase, nb);
     }
   }
   entry[phase]=c; return c;

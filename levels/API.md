@@ -27,9 +27,33 @@ GameAPI.registerLevel(4, {
   triforceRoom:'3,0',      //   (the boss-door open/shut logic assumes this N/S pair)
   stairsRoom:'5,3',        // or null. If set: that room needs tmpl:'stairs',
                            //   and rooms must include a 'basement' entry with an item.
+  theme:{ ... },           // OPTIONAL per-dungeon colors — see "Theme" below
   rooms:{ '3,5':{ tmpl:'plain', enemies:[] }, ... }
 });
 ```
+
+### Theme (optional)
+Recolors the procedurally drawn room walls/floor for this dungeon.
+Omit it entirely to get the default Eagle blue. If present, ALL six keys
+are required and each must be a `#rrggbb` hex string:
+
+```js
+theme:{
+  wall:'#2038ec',        // border wall + block base fill
+  wallDark:'#0c1878',    // top/left bevel shadow on wall tiles
+  wallLight:'#4a5cff',   // inner bevel highlight on wall tiles
+  block:'#3048f0',       // inner fill of pushable/interior blocks
+  floor:'#0c0c2c',       // room floor
+  grid:'#101040',        // checkerboard floor grid (keep close to floor)
+}
+```
+
+Constraints (the harness enforces the first two):
+- `wall` vs `floor` relative-luminance contrast ratio must be >= 2:1.
+- Keep `wall`/`wallLight` clearly distinct from the locked-door gold
+  (`#c8a000` / highlight `#f8d038`) and from the shut-door greys
+  (`#585858` / `#303030`) — doors are drawn on top of your walls.
+- The HUD/minimap palette is not themed; avoid walls that clash with it.
 
 ### Room schema
 ```js
@@ -63,6 +87,8 @@ GameAPI.registerEnemy('l4_vire', {
   boss:false,           // true → counts as the level boss (door opens when the
                         //   last boss-flagged enemy dies); immune to boomerang
   undying:false,        // true → ignored for room-clear checks (like bubbles)
+  noKnockback:false,    // true → sword/beam hits never shove this enemy
+                        //   (group-anchored parts and bosses are exempt automatically)
   sprite:'l4_vire',     // default draw = this sprite, auto-flipped when dir==='left'
   init(e, api){},       // optional: e has {x,y,w:14,h:14,dir,t:0,...}; add fields freely
   update(e, api){},     // called every frame; move e.x/e.y yourself

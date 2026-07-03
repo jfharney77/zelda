@@ -413,6 +413,11 @@ function update(){
       if(overlap(sr,{x:e.x-7,y:e.y-7,w:14,h:14})){
         player._hitset.add(e); e.hp--; e.flash=10; sfx.hit();
         if(e.hp<=0){ enemies.splice(enemies.indexOf(e),1); onRoomMaybeCleared(); }
+        else if(!e.boss){ // sword recoil when lined up with the strike axis
+          const dv={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]}[player.dir];
+          const perp = dv[0] ? Math.abs(e.y-(player.y+13)) : Math.abs(e.x-(player.x+8));
+          if(perp < 8) e.kb={dx:dv[0]*4, dy:dv[1]*4, frames:4};
+        }
       }
     }
   }
@@ -450,6 +455,15 @@ function update(){
   // enemies wander (with a light homing instinct)
   for(const e of enemies){
     if(e.flash>0) e.flash--;
+    if(e.kb && e.kb.frames>0){ // sword recoil: stagger back, stop flush at solids
+      const nx=e.x+e.kb.dx, ny=e.y+e.kb.dy;
+      const lo=2.5*TILE, hix=(COLS-3.5)*TILE, hiy=(ROWS-3.5)*TILE;
+      if(nx>=lo && nx<=hix && ny>=lo && ny<=hiy && !rectSolid(nx-7,ny-7,14,14)){
+        e.x=nx; e.y=ny; e.kb.frames--;
+      } else e.kb.frames=0;
+      if(e.kb.frames<=0) e.kb=null;
+      continue; // staggered: no wander this frame
+    }
     if(e.t==='aquamentus') continue;
     e.x+=e.vx; e.y+=e.vy;
     const lo=e.boss?3.2*TILE:2.5*TILE, hix=e.boss?(COLS-4.5)*TILE:(COLS-3.5)*TILE, hiy=(ROWS-3.5)*TILE;
