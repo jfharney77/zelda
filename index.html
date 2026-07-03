@@ -45,6 +45,7 @@ const PAL = {
   b:'#4060c8', // blue (keese wings, map)
   m:'#40a890', // wallmaster teal
   d:'#207040', // aquamentus dark green
+  D:'#30a860', // zol body (brightened vs 'd' to read on the navy floor)
   p:'#e8d8a0', // paper / sand
   u:'#8888c8', // pale blue (gel highlight)
 };
@@ -96,6 +97,106 @@ link_side:[  // facing right; flip for left
 ".....gggggg.....",
 ".....gg.gg......",
 ".....hh.hh......",
+],
+link_down2:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....fkffkf.....",
+".....ffffff.....",
+"......ffff......",
+"....gggggggg....",
+"....ggggggggf...",
+"...fggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".........hh.....",
+],
+link_up2:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....hhhhhh.....",
+"......gggg......",
+"....gggggggg....",
+"....ggggggggf...",
+"...fggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".....hh.........",
+],
+link_side2:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....ffffkf.....",
+".....ffffff.....",
+"......ffff......",
+".....gggggg.....",
+".....gggggg.....",
+".....gggggf.....",
+".....gggggg.....",
+".....gggggg.....",
+"......ggg.......",
+"......hh.hh.....",
+],
+link_atk_down:[  // attack pose: arm thrust down (hand cols 6-7), body leaned 1px into the swing
+"................",
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....fkffkf.....",
+".....ffffff.....",
+"......ffff......",
+"....gggggggg....",
+"...fgggggggg....",
+"....gggggggg....",
+"....gggggggg....",
+".....ggg..gg....",
+".....gff..hh....",
+],
+link_atk_up:[  // attack pose: arm raised (hand cols 10-11), body leaned 1px off the sword arm
+"..........ff....",
+".....hhhh.gf....",
+"....hhhhhh.g....",
+"....hhhhhh.g....",
+"....hhhhhh.g....",
+"....hhhhhh.g....",
+".....gggg.gg....",
+"...ggggggggg....",
+"..fgggggggg.....",
+"...ggggggggg....",
+"...gggggggg.....",
+"....gg..gg......",
+"....hh..hh......",
+],
+link_atk_side:[  // attack pose: arm fully horizontal (hand cols 13-14), rear foot planted; facing right, flip for left
+".......hhhh.....",
+"......hhhhhh....",
+"......hhhhhh....",
+"......ffffkf....",
+"......ffffff....",
+".......ffff.....",
+"......gggggg....",
+"......gggggggff.",
+"......gggggggff.",
+"......gggggg....",
+"......gggggg....",
+".....gg...gg....",
+".....hh...hh....",
+],
+link_fallen:[  // 16x8: Link lying flat on his back, head to the left
+"................",
+"...hhhh.........",
+"..hhhhhhgggggg..",
+".hhfkfffggggggh.",
+".hhfffffggggggh.",
+"..hhffffgggggg..",
+"...hhhh..hh.hh..",
+"................",
 ],
 keese0:[
 "................",
@@ -283,13 +384,13 @@ rope:[
 ],
 zol:[
 "................",
-".....dddddd.....",
-"....dddddddd....",
-"...dddddddddd...",
-"...ddkddddkdd...",
-"...dddddddddd...",
-"...dddddddddd...",
-"....dd.dd.dd....",
+".....DDDDDD.....",
+"....DDDDDDDD....",
+"...DDDDDDDDDD...",
+"...DDkDDDDkDD...",
+"...DDDDDDDDDD...",
+"...DDDDDDDDDD...",
+"....DD.DD.DD....",
 ],
 darknut:[
 ".....rrrrrr.....",
@@ -393,21 +494,37 @@ SPR.aquamentus=[
 "........ddd..........ddd........",
 ];
 
-// render sprites to offscreen canvases (cached, with flip variants)
+// render sprites to offscreen canvases (cached, with flip + palette-swap variants)
+const PAL_SWAPS = {
+  hurtR: { g:'#d83030' },                          // tunic -> red
+  hurtO: { g:'#e07820' },                          // tunic -> orange
+  hurtW: Object.fromEntries(Object.keys(PAL).filter(c=>c!=='k').map(c=>[c,'#f8f8f8'])), // all non-black -> white
+};
 const sprCache = {};
-function sprite(name, flip){
-  const k = name + (flip?'|f':'');
+// low-contrast sprites get a 1px outline (zol uses a brightened palette instead)
+const OUTLINES = { gel:'#000', keese0:'#000', keese1:'#000', wallmaster:'#000', bubble:'#000' };
+function sprite(name, flip, palSwap){
+  const k = name + (flip?'|f':'') + (palSwap?'|'+palSwap:'');
   if (sprCache[k]) return sprCache[k];
   const rows = SPR[name];
+  const pal = palSwap ? Object.assign({}, PAL, PAL_SWAPS[palSwap]) : PAL;
   const w = Math.max(...rows.map(r=>r.length)), h = rows.length;
-  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ol = OUTLINES[name], off = ol?1:0; // outlined canvas is 2px larger, drawn at -1,-1
+  const c = document.createElement('canvas'); c.width=w+2*off; c.height=h+2*off;
   const g = c.getContext('2d');
+  if (ol){ // paint every transparent 4-neighbor of an opaque pixel
+    const solid=(x,y)=>{ if(x<0||x>=w||y<0||y>=h) return false; const ch=rows[y][flip? w-1-x : x]; return !!ch && ch!=='.' && ch!==' '; };
+    g.fillStyle = ol;
+    for (let y=-1;y<=h;y++) for (let x=-1;x<=w;x++)
+      if (!solid(x,y) && (solid(x-1,y)||solid(x+1,y)||solid(x,y-1)||solid(x,y+1))) g.fillRect(x+1, y+1, 1, 1);
+  }
   for (let y=0;y<h;y++) for (let x=0;x<rows[y].length;x++){
     const ch = rows[y][x];
     if (ch==='.'||ch===' ') continue;
-    g.fillStyle = PAL[ch]||'#f0f';
-    g.fillRect(flip? w-1-x : x, y, 1, 1);
+    g.fillStyle = pal[ch]||'#f0f';
+    g.fillRect((flip? w-1-x : x)+off, y+off, 1, 1);
   }
+  c.outlined = off;
   sprCache[k]=c; return c;
 }
 
@@ -608,17 +725,17 @@ function lockId(key, side){
 function freshLvl(){ return { visited:new Set(), cleared:new Set(), taken:new Set(),
   opened:new Set(), bossDead:false, hasMap:false, hasCompass:false }; }
 const state = {
-  mode:'title',                 // title | play | scroll | dead | levelclear | win
+  mode:'title',                 // title | play | scroll | dying | dead | levelclear | win
   room: ENTRANCE,
   lvls:{1:freshLvl(),2:freshLvl(),3:freshLvl()},
-  frame:0, msg:null, msgTimer:0,
+  frame:0, msg:null, msgTimer:0, deathT:0,
 };
 setLevel(1);
 const player = {
   x: 7.5*TILE, y: 8*TILE, dir:'up',
   hp:6, maxhp:6,                // half-hearts
   keys:0, bombs:0, hasBoomerang:false, magBoomer:false, hasBow:false, hasRaft:false,
-  atk:0, inv:0, dead:false, stairCool:0, swordDisabled:0,
+  atk:0, inv:0, dead:false, stairCool:0, swordDisabled:0, stepDist:0,
 };
 let enemies=[], projectiles=[], floorItems=[], effects=[], bombObjs=[];
 let boomerangObj=null;
@@ -805,7 +922,15 @@ function hurtPlayer(dmg, srcx){
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
   if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
-  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dead'; Music.stop(); sfx.die(); }
+  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dying'; state.deathT=0; Music.stop(); } // sfx.die() fires at spin start
+}
+// death sequence: world flash (0-20) -> spin (20-80) -> collapse (80-100) -> poof+fade (100-140) -> dead
+function updateDying(){
+  const t = state.deathT++;
+  if (t===20) sfx.die();                                                // descending notes start at the spin
+  if (t===100) effects.push({type:'poof', x:player.x, y:player.y, t:16});
+  for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
+  if (t>=140) state.mode='dead';
 }
 const BOSS_TYPES=['aquamentus','dodongo','manhead'];
 const ENEMY_DEFS={}, ITEM_DEFS={};   // filled by levels/levelN.js plugins
@@ -984,8 +1109,10 @@ function updatePlayer(){
       const sp=1.4;
       const nx=player.x+dx*sp, ny=player.y+dy*sp;
       const box={x:2,y:4,w:12,h:11}; // forgiving hitbox
+      const ox=player.x, oy=player.y;
       if (!rectSolid(nx+box.x, player.y+box.y, box.w, box.h)) player.x=nx;
       if (!rectSolid(player.x+box.x, ny+box.y, box.w, box.h)) player.y=ny;
+      player.stepDist += Math.abs(player.x-ox)+Math.abs(player.y-oy); // only real motion animates the walk
       tryUnlock();
     }
   }
@@ -1359,63 +1486,104 @@ function drawDoors(g, key, ox, oy){
   }
 }
 
-function drawSpriteAt(name, x, y, flip){
-  const s=sprite(name, flip);
-  ctx.drawImage(s, Math.round(x), Math.round(y+PLAY_Y));
+function drawSpriteAt(name, x, y, flip, palSwap){
+  const s=sprite(name, flip, palSwap);
+  const o=s.outlined||0; // compensate outline padding: logical position unchanged
+  ctx.drawImage(s, Math.round(x)-o, Math.round(y+PLAY_Y)-o);
 }
 function drawSword(){
   if (player.atk<=0) return;
-  const ext = player.atk>10 ? 8 : 13; // stab out
+  // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
+  const ext = player.atk>=11 ? 4 : player.atk>=7 ? 10 : player.atk>=3 ? 13 : 8;
   const px=player.x, py=player.y+PLAY_Y;
-  ctx.fillStyle='#c0c0d8';
-  const hilt='#a05018';
+  const blade='#c0c0d8', edge='#e8e8f8', hilt='#a05018';
+  if (player.atk>=12){ // two-frame 45-degree windup arc from the hand before the blade snaps cardinal
+    const a={up:[12,-2,2,-2],down:[8,13,2,2],left:[0,5,-2,-2],right:[14,5,2,-2]}[player.dir];
+    ctx.fillStyle=blade;
+    for(let i=0;i<3;i++) ctx.fillRect(px+a[0]+a[2]*i, py+a[1]+a[3]*i, 2, 2);
+    return;
+  }
+  // blades originate at the attack pose's hand pixel: down cols 6-8, up cols 9-11, side rows 7-9
   switch(player.dir){
     case 'up':
-      ctx.fillRect(px+7, py-ext, 3, ext); ctx.fillStyle=hilt; ctx.fillRect(px+5, py-2, 7, 3); break;
+      ctx.fillStyle=blade; ctx.fillRect(px+9, py-ext+2, 3, ext-2); ctx.fillRect(px+10, py-ext, 1, 2);
+      ctx.fillStyle=edge;  ctx.fillRect(px+9, py-ext+2, 1, ext-2);
+      ctx.fillStyle=hilt;  ctx.fillRect(px+7, py-2, 7, 3); break;
     case 'down':
-      ctx.fillRect(px+6, py+14, 3, ext); ctx.fillStyle=hilt; ctx.fillRect(px+4, py+13, 7, 3); break;
+      ctx.fillStyle=blade; ctx.fillRect(px+6, py+14, 3, ext-2); ctx.fillRect(px+7, py+12+ext, 1, 2);
+      ctx.fillStyle=edge;  ctx.fillRect(px+6, py+14, 1, ext-2);
+      ctx.fillStyle=hilt;  ctx.fillRect(px+4, py+13, 7, 3); break;
     case 'left':
-      ctx.fillRect(px-ext, py+7, ext, 3); ctx.fillStyle=hilt; ctx.fillRect(px-2, py+5, 3, 7); break;
+      ctx.fillStyle=blade; ctx.fillRect(px-ext+2, py+7, ext-2, 3); ctx.fillRect(px-ext, py+8, 2, 1);
+      ctx.fillStyle=edge;  ctx.fillRect(px-ext+2, py+7, ext-2, 1);
+      ctx.fillStyle=hilt;  ctx.fillRect(px-2, py+5, 3, 7); break;
     case 'right':
-      ctx.fillRect(px+15, py+7, ext, 3); ctx.fillStyle=hilt; ctx.fillRect(px+14, py+5, 3, 7); break;
+      ctx.fillStyle=blade; ctx.fillRect(px+15, py+7, ext-2, 3); ctx.fillRect(px+13+ext, py+8, 2, 1);
+      ctx.fillStyle=edge;  ctx.fillRect(px+15, py+7, ext-2, 1);
+      ctx.fillStyle=hilt;  ctx.fillRect(px+14, py+5, 3, 7); break;
   }
 }
 function drawPlayer(){
-  if (player.inv>0 && (state.frame>>2)%2===0 && state.mode==='play') return; // flicker
+  if (state.mode==='dying'){ // death sequence poses (ignores atk/walk frames)
+    const t=state.deathT;
+    if (t>=100) return;                                                    // the poof has taken him
+    if (t>=90){ drawSpriteAt('link_fallen', player.x, player.y+8); return; }
+    if (t>=80){ // collapse: squashed — half height, double width, feet planted
+      ctx.drawImage(sprite('link_down'), Math.round(player.x)-8, Math.round(player.y)+PLAY_Y+8, 32, 8);
+      return;
+    }
+    if (t>=20){ // spin down->left->up->right every 5 frames
+      const spin=[['link_down',false],['link_side',true],['link_up',false],['link_side',false]];
+      const [n,fl]=spin[Math.floor((t-20)/5)%4];
+      drawSpriteAt(n, player.x, player.y, fl);
+      return;
+    }
+    drawSpriteAt(player.dir==='up'?'link_up':player.dir==='down'?'link_down':'link_side',
+                 player.x, player.y, player.dir==='left');
+    return;
+  }
+  let palSwap=null;
+  if (player.inv>0 && state.mode==='play'){ // hurt strobe: never invisible during i-frames
+    if (player.inv>56) palSwap='hurtW'; // brief full-white flash on impact
+    else palSwap=[null,'hurtR','hurtW','hurtO'][(state.frame>>1)%4];
+  }
   let name='link_down', flip=false;
   if (player.dir==='up') name='link_up';
   else if (player.dir==='left'){ name='link_side'; flip=true; }
   else if (player.dir==='right') name='link_side';
-  // little walk bob
-  const bob = (Math.floor(player.x+player.y)>>3)%2 ? 0 : 0;
-  drawSpriteAt(name, player.x, player.y+bob, flip);
+  // attack pose overrides the walk frame for the whole swing; reverts the frame atk hits 0
+  if (player.atk>0) name='link_atk_'+name.slice(5);
+  // distance-driven walk cycle: second frame every 8px walked; freezes when idle or pushed against a wall
+  else if (Math.floor(player.stepDist/8)%2===1) name+='2';
+  drawSpriteAt(name, player.x, player.y, flip, palSwap);
   drawSword();
 }
 function drawEnemy(e){
   const fl = (state.frame>>3)%2===0;
-  if (e.inv>0 && (state.frame>>1)%2===0) return;
+  const hurt = e.inv>0 && (state.frame>>1)%2===0;
+  const hs = hurt ? 'hurtW' : null; // white flash instead of invisibility
   switch(e.type){
-    case 'keese': drawSpriteAt(fl?'keese0':'keese1', e.x, e.y); break;
-    case 'gel': drawSpriteAt('gel', e.x, e.y + (e.hop>0? -2:0)); break;
-    case 'stalfos': drawSpriteAt('stalfos', e.x, e.y, fl); break;
-    case 'goriya': drawSpriteAt('goriya', e.x, e.y, e.dir==='left'); break;
-    case 'wallmaster': if(e.phase==='crawl') drawSpriteAt('wallmaster', e.x, e.y, player.x<e.x); break;
-    case 'aquamentus': drawSpriteAt('aquamentus', e.x, e.y); break;
-    case 'rope': drawSpriteAt('rope', e.x, e.y, e.dir==='left'); break;
-    case 'zol': drawSpriteAt('zol', e.x, e.y + (e.hop>0?-2:0)); break;
-    case 'darknut': drawSpriteAt('darknut', e.x, e.y, e.dir==='left'); break;
-    case 'bubble': drawSpriteAt('bubble', e.x, e.y, (state.frame>>2)%2===0); break;
-    case 'dodongo': drawSpriteAt('dodongo', e.x, e.y, e.dir==='right'); break;
+    case 'keese': drawSpriteAt(fl?'keese0':'keese1', e.x, e.y, false, hs); break;
+    case 'gel': drawSpriteAt('gel', e.x, e.y + (e.hop>0? -2:0), false, hs); break;
+    case 'stalfos': drawSpriteAt('stalfos', e.x, e.y, fl, hs); break;
+    case 'goriya': drawSpriteAt('goriya', e.x, e.y, e.dir==='left', hs); break;
+    case 'wallmaster': if(e.phase==='crawl') drawSpriteAt('wallmaster', e.x, e.y, player.x<e.x, hs); break;
+    case 'aquamentus': drawSpriteAt('aquamentus', e.x, e.y, false, hs); break;
+    case 'rope': drawSpriteAt('rope', e.x, e.y, e.dir==='left', hs); break;
+    case 'zol': drawSpriteAt('zol', e.x, e.y + (e.hop>0?-2:0), false, hs); break;
+    case 'darknut': drawSpriteAt('darknut', e.x, e.y, e.dir==='left', hs); break;
+    case 'bubble': drawSpriteAt('bubble', e.x, e.y, (state.frame>>2)%2===0, hs); break;
+    case 'dodongo': drawSpriteAt('dodongo', e.x, e.y, e.dir==='right', hs); break;
     case 'manhead': {
       const first = enemies.find(x=>x.type==='manhead');
       if (first===e) drawSpriteAt('manbody', e.grp.cx-8, e.grp.cy-8);
-      drawSpriteAt('manhead', e.x, e.y);
+      drawSpriteAt('manhead', e.x, e.y, false, hs);
       break;
     }
     default: {
       const def=ENEMY_DEFS[e.type];
-      if (def && def.draw) def.draw(e, GameAPI);
-      else drawSpriteAt((def && def.sprite) || e.type, e.x, e.y, e.dir==='left');
+      if (def && def.draw){ if (hurt) return; def.draw(e, GameAPI); } // custom draw: keep legacy blink
+      else drawSpriteAt((def && def.sprite) || e.type, e.x, e.y, e.dir==='left', hs);
       break;
     }
   }
@@ -1554,7 +1722,7 @@ function drawTitle(){
   ctx.textAlign='left';
 }
 function drawDead(){
-  ctx.fillStyle='rgba(96,0,0,0.55)'; ctx.fillRect(0,PLAY_Y,256,176);
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   ctx.fillStyle='#f8f8f8'; ctx.font='12px monospace'; ctx.textAlign='center';
   ctx.fillText('YOU HAVE FALLEN', 128, 120);
   ctx.font='8px monospace';
@@ -1611,6 +1779,7 @@ function frame(){
     }
   }
   if (state.mode==='scroll') updateScroll();
+  if (state.mode==='dying') updateDying();
 
   // ---- draw ----
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
@@ -1623,19 +1792,23 @@ function frame(){
     ctx.drawImage(roomBG(scroll.to), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
     drawDoors(ctx, scroll.from, ox, PLAY_Y+oy);
     drawDoors(ctx, scroll.to, ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+  } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
+    ctx.fillStyle='#600000'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
   } else {
     ctx.drawImage(roomBG(state.room), 0, PLAY_Y);
     drawDoors(ctx, state.room, 0, PLAY_Y);
     if (R[state.room].tmpl==='oldman') drawOldManRoom();
     for(const it of floorItems) drawItem(it);
-    for(const e of enemies) drawEnemy(e);
-    for(const p of projectiles) drawProjectile(p);
-    if (boomerangObj){
-      ctx.save(); ctx.translate(boomerangObj.x, boomerangObj.y+PLAY_Y);
-      ctx.rotate(boomerangObj.spin*0.35);
-      ctx.drawImage(sprite(player.magBoomer?'boomerang_m':'boomerang'), -8, -8); ctx.restore();
+    if (!(state.mode==='dying' && state.deathT>=20)){ // Link dies alone: actors vanish after the flash
+      for(const e of enemies) drawEnemy(e);
+      for(const p of projectiles) drawProjectile(p);
+      if (boomerangObj){
+        ctx.save(); ctx.translate(boomerangObj.x, boomerangObj.y+PLAY_Y);
+        ctx.rotate(boomerangObj.spin*0.35);
+        ctx.drawImage(sprite(player.magBoomer?'boomerang_m':'boomerang'), -8, -8); ctx.restore();
+      }
+      for(const b of bombObjs) drawSpriteAt('bomb', b.x-8, b.y-8);
     }
-    for(const b of bombObjs) drawSpriteAt('bomb', b.x-8, b.y-8);
     for(const f of effects){
       if (f.type==='boom'){
         const r=(22-f.t)*1.6;
@@ -1655,6 +1828,10 @@ function frame(){
     drawPlayer();
   }
   drawHUD();
+  if (state.mode==='dying' && state.deathT>100){ // alpha ramp to black under the poof
+    ctx.fillStyle='rgba(0,0,0,'+Math.min(1,(state.deathT-100)/40)+')';
+    ctx.fillRect(0,0,256,232);
+  }
   if (state.mode==='dead') drawDead();
   requestAnimationFrame(frame);
 }

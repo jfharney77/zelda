@@ -96,6 +96,106 @@ link_side:[
 ".....gg.gg......",
 ".....hh.hh......",
 ],
+link_down2:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....fkffkf.....",
+".....ffffff.....",
+"......ffff......",
+"....gggggggg....",
+"....ggggggggf...",
+"...fggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".........hh.....",
+],
+link_up2:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....hhhhhh.....",
+"......gggg......",
+"....gggggggg....",
+"....ggggggggf...",
+"...fggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".....hh.........",
+],
+link_side2:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....ffffkf.....",
+".....ffffff.....",
+"......ffff......",
+".....gggggg.....",
+".....gggggg.....",
+".....gggggf.....",
+".....gggggg.....",
+".....gggggg.....",
+"......ggg.......",
+"......hh.hh.....",
+],
+link_atk_down:[  // attack pose: arm thrust down (hand cols 6-7), body leaned 1px into the swing
+"................",
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....fkffkf.....",
+".....ffffff.....",
+"......ffff......",
+"....gggggggg....",
+"...fgggggggg....",
+"....gggggggg....",
+"....gggggggg....",
+".....ggg..gg....",
+".....gff..hh....",
+],
+link_atk_up:[  // attack pose: arm raised (hand cols 10-11), body leaned 1px off the sword arm
+"..........ff....",
+".....hhhh.gf....",
+"....hhhhhh.g....",
+"....hhhhhh.g....",
+"....hhhhhh.g....",
+"....hhhhhh.g....",
+".....gggg.gg....",
+"...ggggggggg....",
+"..fgggggggg.....",
+"...ggggggggg....",
+"...gggggggg.....",
+"....gg..gg......",
+"....hh..hh......",
+],
+link_atk_side:[  // attack pose: arm fully horizontal (hand cols 13-14), rear foot planted; facing right, flip for left
+".......hhhh.....",
+"......hhhhhh....",
+"......hhhhhh....",
+"......ffffkf....",
+"......ffffff....",
+".......ffff.....",
+"......gggggg....",
+"......gggggggff.",
+"......gggggggff.",
+"......gggggg....",
+"......gggggg....",
+".....gg...gg....",
+".....hh...hh....",
+],
+link_fallen:[  // 16x8: Link lying flat on his back, head to the left
+"................",
+"...hhhh.........",
+"..hhhhhhgggggg..",
+".hhfkfffggggggh.",
+".hhfffffggggggh.",
+"..hhffffgggggg..",
+"...hhhh..hh.hh..",
+"................",
+],
 heart:[
 "..rr..rr........",
 ".rrrrrrrr.......",
@@ -215,14 +315,14 @@ const WALK_OVER = new Set(['D','C']); // walkable special tiles
 
 // ---------------- game state ----------------
 const state = {
-  mode:'title',           // title | play | scroll | dead | enter
+  mode:'title',           // title | play | scroll | dying | dead | enter
   sc:START_SC, sr:START_SR,
-  frame:0, msg:null, msgTimer:0,
+  frame:0, msg:null, msgTimer:0, deathT:0,
   visited:new Set(), enterTimer:0, enterLevel:0,
 };
 const player = {
   x:7.5*TILE, y:7*TILE, dir:'up',
-  hp:6, maxhp:6, atk:0, inv:0, dead:false,
+  hp:6, maxhp:6, atk:0, inv:0, dead:false, stepDist:0,
 };
 let enemies=[], projectiles=[], floorItems=[], effects=[];
 let scroll=null;
@@ -323,7 +423,15 @@ function hurtPlayer(dmg, srcx){
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
   if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
-  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dead'; Music.stop(); sfx.die(); }
+  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dying'; state.deathT=0; Music.stop(); } // sfx.die() fires at spin start
+}
+// death sequence: world flash (0-20) -> spin (20-80) -> collapse (80-100) -> poof+fade (100-140) -> dead
+function updateDying(){
+  const t = state.deathT++;
+  if (t===20) sfx.die();                                                // descending notes start at the spin
+  if (t===100) effects.push({type:'poof', x:player.x, y:player.y, t:16});
+  for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
+  if (t>=140) state.mode='dead';
 }
 function hurtEnemy(e, dmg){
   if (e.inv>0 || enemyUntouchable(e)) return false;
@@ -370,8 +478,10 @@ function updatePlayer(){
       const sp=1.4;
       const nx=player.x+dx*sp, ny=player.y+dy*sp;
       const box={x:2,y:4,w:12,h:11};
+      const ox=player.x, oy=player.y;
       if (!rectSolid(nx+box.x, player.y+box.y, box.w, box.h)) player.x=nx;
       if (!rectSolid(player.x+box.x, ny+box.y, box.w, box.h)) player.y=ny;
+      player.stepDist += Math.abs(player.x-ox)+Math.abs(player.y-oy); // only real motion animates the walk
     }
   }
   // screen exits
@@ -588,22 +698,55 @@ function screenBG(sc,sr,phase){
 function drawSpriteAt(img, x, y){ const o=img.outlined||0; ctx.drawImage(img, Math.round(x)-o, Math.round(y+PLAY_Y)-o); }
 function drawSword(){
   if (player.atk<=0) return;
-  const ext = player.atk>10 ? 8 : 13;
+  // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
+  const ext = player.atk>=11 ? 4 : player.atk>=7 ? 10 : player.atk>=3 ? 13 : 8;
   const px=player.x, py=player.y+PLAY_Y;
-  ctx.fillStyle='#c0c0d8';
-  const hilt='#a05018';
+  const blade='#c0c0d8', edge='#e8e8f8', hilt='#a05018';
+  if (player.atk>=12){ // two-frame 45-degree windup arc from the hand before the blade snaps cardinal
+    const a={up:[12,-2,2,-2],down:[8,13,2,2],left:[0,5,-2,-2],right:[14,5,2,-2]}[player.dir];
+    ctx.fillStyle=blade;
+    for(let i=0;i<3;i++) ctx.fillRect(px+a[0]+a[2]*i, py+a[1]+a[3]*i, 2, 2);
+    return;
+  }
+  // blades originate at the attack pose's hand pixel: down cols 6-8, up cols 9-11, side rows 7-9
   switch(player.dir){
     case 'up':
-      ctx.fillRect(px+7, py-ext, 3, ext); ctx.fillStyle=hilt; ctx.fillRect(px+5, py-2, 7, 3); break;
+      ctx.fillStyle=blade; ctx.fillRect(px+9, py-ext+2, 3, ext-2); ctx.fillRect(px+10, py-ext, 1, 2);
+      ctx.fillStyle=edge;  ctx.fillRect(px+9, py-ext+2, 1, ext-2);
+      ctx.fillStyle=hilt;  ctx.fillRect(px+7, py-2, 7, 3); break;
     case 'down':
-      ctx.fillRect(px+6, py+14, 3, ext); ctx.fillStyle=hilt; ctx.fillRect(px+4, py+13, 7, 3); break;
+      ctx.fillStyle=blade; ctx.fillRect(px+6, py+14, 3, ext-2); ctx.fillRect(px+7, py+12+ext, 1, 2);
+      ctx.fillStyle=edge;  ctx.fillRect(px+6, py+14, 1, ext-2);
+      ctx.fillStyle=hilt;  ctx.fillRect(px+4, py+13, 7, 3); break;
     case 'left':
-      ctx.fillRect(px-ext, py+7, ext, 3); ctx.fillStyle=hilt; ctx.fillRect(px-2, py+5, 3, 7); break;
+      ctx.fillStyle=blade; ctx.fillRect(px-ext+2, py+7, ext-2, 3); ctx.fillRect(px-ext, py+8, 2, 1);
+      ctx.fillStyle=edge;  ctx.fillRect(px-ext+2, py+7, ext-2, 1);
+      ctx.fillStyle=hilt;  ctx.fillRect(px-2, py+5, 3, 7); break;
     case 'right':
-      ctx.fillRect(px+15, py+7, ext, 3); ctx.fillStyle=hilt; ctx.fillRect(px+14, py+5, 3, 7); break;
+      ctx.fillStyle=blade; ctx.fillRect(px+15, py+7, ext-2, 3); ctx.fillRect(px+13+ext, py+8, 2, 1);
+      ctx.fillStyle=edge;  ctx.fillRect(px+15, py+7, ext-2, 1);
+      ctx.fillStyle=hilt;  ctx.fillRect(px+14, py+5, 3, 7); break;
   }
 }
 function drawPlayer(){
+  if (state.mode==='dying'){ // death sequence poses (ignores atk/walk frames)
+    const t=state.deathT;
+    if (t>=100) return;                                                    // the poof has taken him
+    if (t>=90){ drawSpriteAt(sprite('link_fallen'), player.x, player.y+8); return; }
+    if (t>=80){ // collapse: squashed — half height, double width, feet planted
+      ctx.drawImage(sprite('link_down'), Math.round(player.x)-8, Math.round(player.y)+PLAY_Y+8, 32, 8);
+      return;
+    }
+    if (t>=20){ // spin down->left->up->right every 5 frames
+      const spin=[['link_down',false],['link_side',true],['link_up',false],['link_side',false]];
+      const [n,fl]=spin[Math.floor((t-20)/5)%4];
+      drawSpriteAt(sprite(n,fl), player.x, player.y);
+      return;
+    }
+    drawSpriteAt(sprite(player.dir==='up'?'link_up':player.dir==='down'?'link_down':'link_side',
+                 player.dir==='left'), player.x, player.y);
+    return;
+  }
   let palSwap=null;
   if (player.inv>0 && state.mode==='play'){ // hurt strobe: never invisible during i-frames
     if (player.inv>56) palSwap='hurtW'; // brief full-white flash on impact
@@ -613,6 +756,10 @@ function drawPlayer(){
   if (player.dir==='up') name='link_up';
   else if (player.dir==='left'){ name='link_side'; flip=true; }
   else if (player.dir==='right') name='link_side';
+  // attack pose overrides the walk frame for the whole swing; reverts the frame atk hits 0
+  if (player.atk>0) name='link_atk_'+name.slice(5);
+  // distance-driven walk cycle: second frame every 8px walked; freezes when idle or pushed against a wall
+  else if (Math.floor(player.stepDist/8)%2===1) name+='2';
   drawSpriteAt(sprite(name, flip, palSwap), player.x, player.y);
   drawSword();
 }
@@ -700,7 +847,7 @@ function drawTitle(){
   ctx.textAlign='left';
 }
 function drawDead(){
-  ctx.fillStyle='rgba(96,0,0,0.55)'; ctx.fillRect(0,PLAY_Y,256,176);
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   ctx.fillStyle='#f8f8f8'; ctx.font='12px monospace'; ctx.textAlign='center';
   ctx.fillText('YOU HAVE FALLEN', 128, 120);
   ctx.font='8px monospace';
@@ -724,6 +871,7 @@ function frame(){
     }
   }
   if (state.mode==='scroll') updateScroll();
+  if (state.mode==='dying') updateDying();
   if (state.mode==='enter'){
     state.enterTimer--;
     if (state.enterTimer<=0){
@@ -740,11 +888,15 @@ function frame(){
     const ox = Math.round(dx*p*COLS*TILE), oy=Math.round(dy*p*ROWS*TILE);
     ctx.drawImage(screenBG(scroll.fromSc, scroll.fromSr, phase), ox, PLAY_Y+oy);
     ctx.drawImage(screenBG(scroll.toSc, scroll.toSr, phase), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+  } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
+    ctx.fillStyle='#600000'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
   } else {
     ctx.drawImage(screenBG(state.sc, state.sr, phase), 0, PLAY_Y);
     for(const it of floorItems) drawSpriteAt(sprite('heart'), it.x, it.y);
-    for(const e of enemies) drawEnemy(e);
-    for(const p of projectiles) drawProjectile(p);
+    if (!(state.mode==='dying' && state.deathT>=20)){ // Link dies alone: actors vanish after the flash
+      for(const e of enemies) drawEnemy(e);
+      for(const p of projectiles) drawProjectile(p);
+    }
     for(const f of effects){
       ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8d038';
       const r=16-f.t;
@@ -760,6 +912,10 @@ function frame(){
     }
   }
   drawHUD();
+  if (state.mode==='dying' && state.deathT>100){ // alpha ramp to black under the poof
+    ctx.fillStyle='rgba(0,0,0,'+Math.min(1,(state.deathT-100)/40)+')';
+    ctx.fillRect(0,0,256,232);
+  }
   if (state.mode==='dead') drawDead();
   requestAnimationFrame(frame);
 }

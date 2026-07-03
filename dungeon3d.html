@@ -576,7 +576,9 @@ function render(){
       if(!solids[ty][tx]) continue;
       const perim=isBasePerim(tx,ty);
       const outer= tx===0||tx===COLS-1||ty===0||ty===ROWS-1;
-      const hgt= perim ? (outer?30:21) : 13;
+      // south wall stays low so it never hides the player on the bottom rows
+      const south = ty>=ROWS-2 && perim;
+      const hgt= perim ? (south ? (outer?15:10) : (outer?30:21)) : 13;
       cubes.push({tx, hgt, perim});
     }
     cubes.sort((a,b)=>Math.abs(b.tx+0.5-8)-Math.abs(a.tx+0.5-8));
