@@ -1,0 +1,1303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Level 1 — The Eagle (Zelda-inspired fan recreation)</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;height:100%;}
+  body{display:flex;align-items:center;justify-content:center;flex-direction:column;}
+  canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#000;}
+  #note{color:#777;font:12px monospace;margin-top:8px;text-align:center;}
+</style>
+</head>
+<body>
+<canvas id="game" width="256" height="232"></canvas>
+<div id="note">
+  Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; X: boomerang &nbsp; M: music on/off &nbsp; Enter: start<br>
+  Original fan homage inspired by the classic first labyrinth. All pixel art drawn from scratch.
+</div>
+<script>
+"use strict";
+// ============================================================
+// LEVEL 1 — "THE EAGLE"  (fan-made homage, original code & art)
+// ============================================================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+// scale up via CSS
+function fit(){ const s = Math.max(1, Math.floor(Math.min(window.innerWidth/256, (window.innerHeight-40)/232)));
+  canvas.style.width = (256*s)+'px'; canvas.style.height = (232*s)+'px'; }
+window.addEventListener('resize', fit); fit();
+
+const TILE=16, COLS=16, ROWS=11, HUD_H=56, PLAY_Y=HUD_H;
+
+// ---------------- palette ----------------
+const PAL = {
+  g:'#5ab038', // tunic green
+  f:'#fcbc8c', // skin
+  h:'#a05018', // hair / boots / wood
+  k:'#111111', // black
+  w:'#f8f8f8', // white / bone
+  r:'#d83030', // red
+  o:'#e07820', // orange (robe / goriya)
+  y:'#f8d038', // yellow / gold
+  b:'#4060c8', // blue (keese wings, map)
+  m:'#40a890', // wallmaster teal
+  d:'#207040', // aquamentus dark green
+  p:'#e8d8a0', // paper / sand
+  u:'#8888c8', // pale blue (gel highlight)
+};
+
+// ---------------- sprites (original pixel art) ----------------
+// rows of palette chars; '.' = transparent; rows auto-padded to width 16
+const SPR = {
+link_down:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....fkffkf.....",
+".....ffffff.....",
+"......ffff......",
+"....gggggggg....",
+"...fgggggggg....",
+"...fggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".....hh..hh.....",
+],
+link_up:[
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....hhhhhh.....",
+"......gggg......",
+"....gggggggg....",
+"...fgggggggg....",
+"...fggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".....hh..hh.....",
+],
+link_side:[  // facing right; flip for left
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....ffffkf.....",
+".....ffffff.....",
+"......ffff......",
+".....gggggg.....",
+".....gggggg.....",
+".....ggggggf....",
+".....gggggg.....",
+".....gggggg.....",
+".....gg.gg......",
+".....hh.hh......",
+],
+keese0:[
+"................",
+"................",
+".b...........b..",
+".bb..kkkkk..bb..",
+"..bbbkkkkkbbb...",
+"...bbkkrkkbb....",
+"....bkkkkkb.....",
+".....kk.kk......",
+],
+keese1:[
+"................",
+"................",
+"................",
+".....kkkkk......",
+".bbbbkkkkkbbbb..",
+"bbb..kkrkk..bbb.",
+".....kkkkk......",
+".....kk.kk......",
+],
+gel:[
+"................",
+"................",
+"......kkkk......",
+".....kkkkkk.....",
+"....kkukkukk....",
+"....kkkkkkkk....",
+"....kkkkkkkk....",
+".....k.kk.k.....",
+],
+stalfos:[
+".....wwwwww.....",
+"....wwwwwwww....",
+"....wkkwwkkw....",
+"....wwwwwwww....",
+".....w.ww.w.....",
+"......wwww......",
+"....w.wwww.w....",
+"...ww.wwww.ww...",
+"...w..wwww..w...",
+"......wwww......",
+".....ww..ww.....",
+".....w....w.....",
+"....ww....ww....",
+],
+goriya:[
+"...oo......oo...",
+"...ooo....ooo...",
+"...oooooooooo...",
+"...ookoookoo....",
+"...oooooooooo...",
+"....oooooooo....",
+"...oooooooooo...",
+"..oo.oooooo.oo..",
+"..o..oooooo..o..",
+".....oooooo.....",
+".....oo..oo.....",
+"....ooo..ooo....",
+],
+wallmaster:[
+"...mm.mm.mm.....",
+"...mm.mm.mm.mm..",
+"..mmmmmmmmm.mm..",
+".mmmmmmmmmmmmm..",
+".mmmmmmmmmmmm...",
+"..mmmmmmmmmm....",
+"...mmmmmmmm.....",
+"....mmmmmm......",
+"....mmmmmm......",
+],
+oldman:[
+".....ffffff.....",
+"....ffffffff....",
+"....fkffffkf....",
+"....ffffffff....",
+"...wwwwwwwwww...",
+"...wwwwwwwwww...",
+"....wwwwwwww....",
+"....oooooooo....",
+"...oooooooooo...",
+"...oooooooooo...",
+"...oooooooooo...",
+"....oo....oo....",
+],
+flame:[
+".......r........",
+"...r...rr...r...",
+"...rr..rrr..r...",
+"...rrr.rrr.rr...",
+"...rrrrrrrrrr...",
+"...ryyrryyrrr...",
+"....ryyyyyrr....",
+"....yyyyyyy.....",
+".....yyyyy......",
+],
+key:[
+"......yyy.......",
+".....y...y......",
+".....y...y......",
+"......yyy.......",
+".......y........",
+".......y........",
+".......yy.......",
+".......y........",
+".......yy.......",
+],
+map:[
+"....pppppppp....",
+"....p......p....",
+"....p.bbbb.p....",
+"....p....b.p....",
+"....p.bb.b.p....",
+"....p..b.b.p....",
+"....p..bbb.p....",
+"....p......p....",
+"....pppppppp....",
+],
+compass:[
+".......rr.......",
+"......rrrr......",
+".....rryyrr.....",
+"...rrryyyyrrr...",
+".....rryyrr.....",
+"......rrrr......",
+".......rr.......",
+],
+boomerang:[
+"....hh..........",
+"....hhh.........",
+".....hhh........",
+"......hhh.......",
+".......hhh......",
+"........hhh.....",
+".........hh.....",
+],
+bow:[
+"......hh........",
+".....h..hw......",
+"....h....w......",
+"....h....w......",
+"....h....w......",
+".....h..hw......",
+"......hh........",
+],
+heart:[
+"..rr..rr........",
+".rrrrrrrr.......",
+".rrrrrrrr.......",
+"..rrrrrr........",
+"...rrrr.........",
+"....rr..........",
+],
+heartbig:[
+"...rr....rr.....",
+"..rrrr..rrrr....",
+".rrrrrrrrrrrr...",
+".rrrrrrrrrrrr...",
+".rrrrrrrrrrrr...",
+"..rrrrrrrrrr....",
+"...rrrrrrrr.....",
+"....rrrrrr......",
+".....rrrr.......",
+"......rr........",
+],
+triforce:[
+".......yy.......",
+"......yyyy......",
+".....yyyyyy.....",
+"....yyyyyyyy....",
+"...yyyyyyyyyy...",
+"..yyyyyyyyyyyy..",
+".yyyyyyyyyyyyyy.",
+"yyyyyyyyyyyyyyyy",
+],
+};
+// Aquamentus: 32-wide dragon facing left (drawn double size cells of 1px at 32x28)
+SPR.aquamentus=[
+"..............dddd..yy..........",
+".............ddddddyy...........",
+"............dddddddy............",
+"...........ddkdddddd............",
+"..........ddddddddddd...........",
+".....rrr.ddddddddddddd..........",
+"......r.dddddddddddddddd........",
+".......ddddddddddddddddddd......",
+"......ddyyddddddddddddddddd.....",
+".....ddyyyydddddddddddddddd.....",
+"....ddyyyyyddddddddddddddddd....",
+"....ddyyyyyddddddddddddddddd....",
+".....ddyyyddddddddddddddddd.....",
+"......ddddddddddddddddddddd.....",
+".......ddddddddddddddddddd......",
+"........dddddddddddddddd........",
+".........dddd......dddd.........",
+"........ddddd......ddddd........",
+"........ddd..........ddd........",
+];
+
+// render sprites to offscreen canvases (cached, with flip variants)
+const sprCache = {};
+function sprite(name, flip){
+  const k = name + (flip?'|f':'');
+  if (sprCache[k]) return sprCache[k];
+  const rows = SPR[name];
+  const w = Math.max(...rows.map(r=>r.length)), h = rows.length;
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const g = c.getContext('2d');
+  for (let y=0;y<h;y++) for (let x=0;x<rows[y].length;x++){
+    const ch = rows[y][x];
+    if (ch==='.'||ch===' ') continue;
+    g.fillStyle = PAL[ch]||'#f0f';
+    g.fillRect(flip? w-1-x : x, y, 1, 1);
+  }
+  sprCache[k]=c; return c;
+}
+
+// ---------------- tiny sound synth ----------------
+let AC=null;
+function beep(freq, dur, type='square', vol=0.12, slide=0){
+  try{
+    if(!AC) AC = new (window.AudioContext||window.webkitAudioContext)();
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type; o.frequency.value=freq;
+    if(slide) o.frequency.linearRampToValueAtTime(freq+slide, AC.currentTime+dur);
+    g.gain.setValueAtTime(vol, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime+dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(); o.stop(AC.currentTime+dur);
+  }catch(e){}
+}
+// ---------------- looping dungeon music ----------------
+// Primary: the user-supplied zelda_dungeon.wav, looped while in the dungeon.
+// Fallback: an original minor-key chiptune synthesized below, used only if
+// the wav file fails to load. Toggle with M.
+const Music = {
+  enabled:true, playing:false, timer:null, step:0, nextT:0,
+  track:null, useTrack:false,
+  initTrack(){
+    if (typeof Audio==='undefined') return;
+    this.track = new Audio('zelda_dungeon.wav');
+    this.track.loop = true;
+    this.track.volume = 0.55;
+    this.useTrack = true;
+    this.track.addEventListener('error', ()=>{
+      this.useTrack=false;
+      if (this.playing) this.start(); // fall back to synth
+    });
+  },
+  stepDur: 60/110/2,           // 110 bpm, eighth notes
+  len: 64,                     // 8 bars of 8 eighths
+  // bass: one note per quarter (2 steps), in MIDI; two 4-bar sections
+  bassQ: [
+    45,40,45,40,  45,40,45,40,  41,36,41,36,  40,35,40,35,   // Am / F / E
+    38,33,38,33,  38,33,38,33,  41,36,41,36,  40,40,39,40,   // Dm / F / E (chromatic lean)
+  ],
+  // lead: [step, midi, lengthInSteps] — sparse, eerie phrase (original)
+  lead: [
+    [0,69,2],[3,72,1],[6,71,2],[10,69,1],[12,68,3],
+    [16,65,2],[19,69,1],[22,72,2],[26,71,1],[28,64,4],
+    [32,62,2],[35,65,1],[38,69,2],[42,68,1],[44,63,3],   // tritone color
+    [48,65,2],[51,64,1],[54,62,2],[58,59,2],[60,57,4],
+  ],
+  freq(m){ return 440*Math.pow(2,(m-69)/12); },
+  voice(midi, t, dur, type, vol){
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type; o.frequency.value=this.freq(midi);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t+0.01);
+    g.gain.setValueAtTime(vol, t+dur*0.7);
+    g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(t); o.stop(t+dur+0.02);
+  },
+  schedule(step, t){
+    if (step%2===0){ // bass on quarters
+      const m=this.bassQ[step/2];
+      if (m) this.voice(m, t, this.stepDur*1.8, 'triangle', 0.09);
+    }
+    for(const [s,m,l] of this.lead){
+      if (s===step) this.voice(m, t, this.stepDur*l*0.95, 'square', 0.045);
+    }
+  },
+  start(){
+    this.playing=true;
+    if (!this.enabled) return;
+    if (this.useTrack && this.track){
+      this.track.play().catch(()=>{ /* retried on next user gesture via M */ });
+      return;
+    }
+    try{
+      if(!AC) AC = new (window.AudioContext||window.webkitAudioContext)();
+      if (AC.state==='suspended') AC.resume();
+    }catch(e){ return; }
+    this.step=0; this.nextT=AC.currentTime+0.1;
+    if (!this.timer) this.timer=setInterval(()=>this.tick(), 40);
+  },
+  stop(){
+    this.playing=false;
+    if (this.track){ this.track.pause(); this.track.currentTime=0; }
+  },
+  tick(){
+    if (!this.playing || !this.enabled || !AC) return;
+    while (this.nextT < AC.currentTime + 0.2){
+      this.schedule(this.step, this.nextT);
+      this.step=(this.step+1)%this.len;
+      this.nextT+=this.stepDur;
+    }
+  },
+};
+
+const sfx = {
+  sword(){ beep(880,0.08,'square',0.1,-300); },
+  beam(){ beep(1200,0.15,'square',0.08,-600); },
+  hit(){ beep(200,0.08,'square',0.12,-80); },
+  hurt(){ beep(140,0.25,'sawtooth',0.15,-60); },
+  enemyDie(){ beep(500,0.15,'square',0.1,-400); },
+  key(){ beep(1046,0.09); setTimeout(()=>beep(1318,0.12),90); },
+  unlock(){ beep(700,0.06); setTimeout(()=>beep(900,0.1),70); },
+  item(){ [523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,0.12,'square',0.1),i*110)); },
+  heart(){ beep(880,0.1); setTimeout(()=>beep(1108,0.15),100); },
+  die(){ [400,350,300,250,180].forEach((f,i)=>setTimeout(()=>beep(f,0.12,'sawtooth',0.12),i*100)); },
+  win(){ [523,587,659,784,880,1046,1318].forEach((f,i)=>setTimeout(()=>beep(f,0.18,'square',0.1),i*140)); },
+  boom(){ beep(1500,0.05,'square',0.06,-900); },
+  stairs(){ [600,500,400,300].forEach((f,i)=>setTimeout(()=>beep(f,0.1,'triangle',0.1),i*80)); },
+};
+
+// ---------------- dungeon layout (approximation of the eagle) ----------------
+// key "col,row" on a 6x6 grid; entrance at bottom of the body, wide wings, head at top
+const R = {
+ '3,5':{name:'entrance', tmpl:'plain', enemies:[]},
+ '2,5':{name:'westfoot', tmpl:'blocks', enemies:['keese','keese','keese'], drop:'key'},
+ '4,5':{name:'eastfoot', tmpl:'blocks', enemies:['gel','gel','gel','gel','gel'], drop:'key'},
+ '3,4':{name:'tail',     tmpl:'plain',  enemies:['gel','gel','gel'], lockN:true},
+ '2,4':{name:'maproom',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos'], item:'map'},
+ '0,3':{name:'westtip',  tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+ '1,3':{name:'westwing', tmpl:'plain',  enemies:['stalfos','stalfos'], item:'compass'},
+ '2,3':{name:'westmid',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos']},
+ '3,3':{name:'crossing', tmpl:'oldman', enemies:[], lockN:true},
+ '4,3':{name:'eastmid',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang'},
+ '5,3':{name:'easttip',  tmpl:'stairs', enemies:['keese','keese','wallmaster']},
+ '3,2':{name:'grabber',  tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true},
+ '3,1':{name:'boss',     tmpl:'boss',   enemies:['aquamentus']},
+ '3,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
+ 'basement':{name:'basement', tmpl:'basement', enemies:[], item:'bow'},
+};
+const ENTRANCE='3,5';
+function roomAt(c,r){ return R[c+','+r]; }
+function neighbors(key){
+  const [c,r]=key.split(',').map(Number);
+  return { N:c+','+(r-1), S:c+','+(r+1), W:(c-1)+','+r, E:(c+1)+','+r };
+}
+// door state per room+side: 'wall' | 'open' | 'locked' | 'shut'(boss)
+const openedDoors = new Set();   // "roomKey|side" that have been unlocked
+function doorState(key, side){
+  if (key==='basement') return 'wall';
+  const room = R[key]; if(!room) return 'wall';
+  const nb = neighbors(key)[side];
+  if (!R[nb]) return 'wall';
+  // locked doors (defined on the room whose N is locked, mirror on neighbor's S)
+  let locked=false;
+  if (side==='N' && room.lockN) locked=true;
+  if (side==='S' && R[nb] && R[nb].lockN) locked=true;
+  if (locked && !openedDoors.has(lockId(key,side))) return 'locked';
+  // boss room north door shut until boss dead
+  if ((key==='3,1'&&side==='N') || (key==='3,0'&&side==='S')){
+    if (!state.bossDead) return 'shut';
+  }
+  return 'open';
+}
+function lockId(key, side){
+  // canonical id shared by both sides of the same door
+  const nb = neighbors(key)[side];
+  return [key,nb].sort().join('~');
+}
+
+// ---------------- game state ----------------
+const state = {
+  mode:'title',                 // title | play | scroll | stairs | dead | win
+  room: ENTRANCE,
+  visited: new Set([ENTRANCE]),
+  cleared: new Set(),           // rooms whose enemies were wiped (drops given)
+  taken: new Set(),             // room keys whose floor item was picked up
+  bossDead:false,
+  frame:0, msg:null, msgTimer:0,
+};
+const player = {
+  x: 7.5*TILE, y: 8*TILE, dir:'up',
+  hp:6, maxhp:6,                // half-hearts
+  keys:0, hasMap:false, hasCompass:false, hasBoomerang:false, hasBow:false,
+  atk:0, inv:0, dead:false, stairCool:0,
+};
+let enemies=[], projectiles=[], floorItems=[], effects=[];
+let boomerangObj=null;
+let scroll=null; // {dir, t, from, to}
+
+// ---------------- input ----------------
+const keys={};
+window.addEventListener('keydown', e=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+  keys[e.key.toLowerCase()]=true;
+  if (e.key.toLowerCase()==='m'){
+    Music.enabled=!Music.enabled;
+    toast(Music.enabled?'MUSIC ON':'MUSIC OFF');
+    if (Music.enabled){
+      if (state.mode==='play') Music.start();
+    } else if (Music.track){
+      Music.track.pause();
+    }
+  }
+  if (e.key==='Enter'){
+    if (state.mode==='title'||state.mode==='dead') startGame();
+    else if (state.mode==='win') { state.mode='title'; }
+  }
+});
+window.addEventListener('keyup', e=>{ keys[e.key.toLowerCase()]=false; });
+const held = {
+  up:()=>keys['arrowup']||keys['w'], down:()=>keys['arrowdown']||keys['s'],
+  left:()=>keys['arrowleft']||keys['a'], right:()=>keys['arrowright']||keys['d'],
+  attack:()=>keys['z']||keys[' '], boomer:()=>keys['x'],
+};
+
+// ---------------- room geometry ----------------
+// walls 2 thick; door gaps: N/S at cols 7-8, W/E at rows 4-6 (inner middle)
+function buildSolids(key){
+  const room = R[key];
+  const solid = Array.from({length:ROWS},()=>Array(COLS).fill(false));
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    if (x<2||x>=COLS-2||y<2||y>=ROWS-2) solid[y][x]=true;
+  }
+  // door gaps
+  const cut=(cells)=>cells.forEach(([x,y])=>solid[y][x]=false);
+  const dn=doorState(key,'N'), ds=doorState(key,'S'), dw=doorState(key,'W'), de=doorState(key,'E');
+  if(dn!=='wall') cut([[7,0],[8,0],[7,1],[8,1]]);
+  if(ds!=='wall') cut([[7,ROWS-1],[8,ROWS-1],[7,ROWS-2],[8,ROWS-2]]);
+  if(dw!=='wall') cut([[0,4],[0,5],[0,6],[1,4],[1,5],[1,6]]);
+  if(de!=='wall') cut([[COLS-1,4],[COLS-1,5],[COLS-1,6],[COLS-2,4],[COLS-2,5],[COLS-2,6]]);
+  // locked / shut doors are solid again (handled in collision via doorBlocked)
+  // template obstacles
+  if (room.tmpl==='blocks'){
+    for(const [x,y] of [[5,4],[5,5],[5,6],[10,4],[10,5],[10,6]]) solid[y][x]=true;
+  }
+  if (room.tmpl==='oldman'){
+    // fires flank the old man; keep floor open
+  }
+  if (room.tmpl==='boss'){
+    for(const [x,y] of [[3,3],[3,7],[12,3],[12,7]]) solid[y][x]=true;
+  }
+  if (room.tmpl==='stairs'){
+    for(const [x,y] of [[4,4],[4,6],[6,4],[6,6]]) solid[y][x]=true; // blocks around stairs
+  }
+  if (room.tmpl==='basement'){
+    // small chamber: block off doors entirely
+    for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)
+      if (x<3||x>=COLS-3||y<3||y>=ROWS-3) solid[y][x]=true;
+  }
+  return solid;
+}
+let solids = buildSolids(state.room);
+
+function doorRects(key){
+  // returns array of {side, x,y,w,h, state} covering the gap for locked/shut doors
+  const out=[];
+  for(const side of ['N','S','W','E']){
+    const st = doorState(key, side);
+    if (st!=='locked'&&st!=='shut') continue;
+    if(side==='N') out.push({side,st,x:7*TILE,y:0,w:2*TILE,h:2*TILE});
+    if(side==='S') out.push({side,st,x:7*TILE,y:(ROWS-2)*TILE,w:2*TILE,h:2*TILE});
+    if(side==='W') out.push({side,st,x:0,y:4*TILE,w:2*TILE,h:3*TILE});
+    if(side==='E') out.push({side,st,x:(COLS-2)*TILE,y:4*TILE,w:2*TILE,h:3*TILE});
+  }
+  return out;
+}
+
+function rectSolid(x,y,w,h){
+  // tiles
+  const x0=Math.floor(x/TILE), x1=Math.floor((x+w-1)/TILE);
+  const y0=Math.floor(y/TILE), y1=Math.floor((y+h-1)/TILE);
+  for(let ty=y0;ty<=y1;ty++)for(let tx=x0;tx<=x1;tx++){
+    if(tx<0||tx>=COLS||ty<0||ty>=ROWS) continue; // allow walking off through door gaps
+    if(solids[ty]&&solids[ty][tx]) return true;
+  }
+  // locked/shut doors block
+  for(const d of doorRects(state.room)){
+    if (x < d.x+d.w && x+w > d.x && y < d.y+d.h && y+h > d.y) return true;
+  }
+  return false;
+}
+function overlap(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y; }
+
+// ---------------- room population ----------------
+function enterRoom(key, fromSide){
+  state.room = key;
+  state.visited.add(key);
+  solids = buildSolids(key);
+  enemies=[]; projectiles=[]; floorItems=[]; effects=[]; boomerangObj=null;
+  const room = R[key];
+  // enemies (respawn unless cleared-with-drop room already cleared, boss stays dead)
+  const isCleared = state.cleared.has(key);
+  if (!(key==='3,1' && state.bossDead)){
+    if (!isCleared || !room.drop){ // rooms with drops stay cleared; others respawn
+      for(const t of room.enemies) spawnEnemy(t, key);
+    }
+  }
+  // floor items
+  if (room.item && !state.taken.has(key)){
+    placeItem(room.item, key);
+  }
+  if (room.drop && state.cleared.has(key) && !state.taken.has(key)){
+    placeItem(room.drop, key); // dropped earlier but not picked up
+  }
+  if (key==='3,1' && state.bossDead && !state.taken.has('heart')){
+    floorItems.push({type:'heartcontainer', x:7.5*TILE, y:5*TILE});
+  }
+}
+function placeItem(type, key){
+  let x=7.5*TILE, y=5*TILE;
+  if (type==='triforce'){ x=7.5*TILE; y=4.5*TILE; }
+  if (type==='bow'){ x=7.5*TILE; y=5*TILE; }
+  floorItems.push({type, x, y});
+}
+function spawnEnemy(t, key){
+  const spots=[[4,3],[11,3],[4,7],[11,7],[7,3],[8,7],[5,5],[10,5],[7,5]];
+  const i=enemies.length%spots.length;
+  let [tx,ty]=spots[i];
+  const e={type:t, x:tx*TILE, y:ty*TILE, w:14,h:14, hp:1, dir:randDir(), t:0, inv:0, stun:0, vx:0, vy:0};
+  switch(t){
+    case 'keese': e.hp=1; e.a=Math.random()*6.28; break;
+    case 'gel': e.hp=1; e.hop=0; break;
+    case 'stalfos': e.hp=2; break;
+    case 'goriya': e.hp=3; e.cool=60+Math.random()*90; break;
+    case 'wallmaster': e.hp=2; e.phase='hide'; e.t=60+Math.random()*120; break;
+    case 'aquamentus': e.hp=8; e.x=2.5*TILE; e.y=3.2*TILE; e.w=32; e.h=28; e.cool=90; e.baseX=e.x; break;
+  }
+  enemies.push(e);
+}
+function randDir(){ return ['up','down','left','right'][Math.floor(Math.random()*4)]; }
+const DIRV={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+
+// ---------------- combat ----------------
+function swordRect(){
+  const px=player.x, py=player.y;
+  const L=13, W=8; // blade length/width
+  switch(player.dir){
+    case 'up':    return {x:px+4, y:py-L,  w:W, h:L};
+    case 'down':  return {x:px+4, y:py+15, w:W, h:L};
+    case 'left':  return {x:px-L, y:py+5,  w:L, h:W};
+    case 'right': return {x:px+15,y:py+5,  w:L, h:W};
+  }
+}
+function hurtPlayer(dmg, srcx){
+  if (player.inv>0 || player.dead) return;
+  player.hp -= dmg; player.inv=60; sfx.hurt();
+  // knockback
+  const kx = player.x+8 < srcx ? -20 : 20;
+  const nx = player.x + kx;
+  if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
+  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dead'; Music.stop(); sfx.die(); }
+}
+function hurtEnemy(e, dmg, fromBoomer){
+  if (e.inv>0) return false;
+  if (e.type==='aquamentus' && fromBoomer) return false;
+  e.hp-=dmg; e.inv=20; sfx.hit();
+  if (e.hp<=0){
+    effects.push({type:'poof', x:e.x, y:e.y, t:16});
+    enemies.splice(enemies.indexOf(e),1);
+    sfx.enemyDie();
+    onEnemiesMaybeCleared();
+    if (e.type==='aquamentus'){
+      state.bossDead=true; sfx.item();
+      floorItems.push({type:'heartcontainer', x:7.5*TILE, y:5*TILE});
+      solids = buildSolids(state.room);
+      toast('THE BEAST IS SLAIN!');
+    }
+  }
+  return true;
+}
+function onEnemiesMaybeCleared(){
+  if (enemies.length) return;
+  const key=state.room, room=R[key];
+  if (!state.cleared.has(key)){
+    state.cleared.add(key);
+    if (room.drop && !state.taken.has(key)) placeItem(room.drop, key);
+  }
+}
+
+// ---------------- items ----------------
+function pickup(it){
+  const key=state.room;
+  switch(it.type){
+    case 'key': player.keys++; sfx.key(); state.taken.add(key); toast('YOU GOT A KEY'); break;
+    case 'map': player.hasMap=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE MAP'); break;
+    case 'compass': player.hasCompass=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE COMPASS'); break;
+    case 'boomerang': player.hasBoomerang=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE BOOMERANG'); break;
+    case 'bow': player.hasBow=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE BOW'); break;
+    case 'heartcontainer': player.maxhp+=2; player.hp=player.maxhp; sfx.heart(); state.taken.add('heart'); toast('YOUR LIFE GROWS!'); break;
+    case 'heart': player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart(); break;
+    case 'triforce':
+      Music.stop(); sfx.win(); state.mode='win'; return;
+  }
+  floorItems.splice(floorItems.indexOf(it),1);
+}
+function toast(m){ state.msg=m; state.msgTimer=120; }
+
+// ---------------- update ----------------
+function startGame(){
+  player.x=7.5*TILE; player.y=8*TILE; player.dir='up';
+  player.hp=player.dead? 6 : player.hp; player.dead=false;
+  if (state.mode==='title'){ // full reset
+    player.hp=6; player.maxhp=6; player.keys=0;
+    player.hasMap=player.hasCompass=player.hasBoomerang=player.hasBow=false;
+    state.visited=new Set([ENTRANCE]); state.cleared=new Set(); state.taken=new Set();
+    state.bossDead=false; openedDoors.clear();
+  } else { player.hp=6; }
+  state.mode='play';
+  enterRoom(ENTRANCE);
+  Music.start();
+}
+
+function tryUnlock(){
+  // if pushing into a locked door with a key, open it
+  if (player.keys<=0) return;
+  for(const d of doorRects(state.room)){
+    if (d.st!=='locked') continue;
+    const probe={x:player.x+2-2, y:player.y+2-2, w:16, h:16};
+    if (overlap(probe,d)){
+      const [dx,dy]=DIRV[player.dir];
+      // must be moving toward it
+      const toward = (d.side==='N'&&dy<0)||(d.side==='S'&&dy>0)||(d.side==='W'&&dx<0)||(d.side==='E'&&dx>0);
+      if (toward){
+        player.keys--; openedDoors.add(lockId(state.room,d.side));
+        sfx.unlock(); solids=buildSolids(state.room);
+      }
+    }
+  }
+}
+
+function updatePlayer(){
+  if (player.inv>0) player.inv--;
+  // attack
+  if (player.atk>0){ player.atk--; }
+  else if (held.attack() && !player._atkHeld){
+    player.atk=14; player._swungHit=new Set(); sfx.sword();
+    // sword beam at full health
+    if (player.hp===player.maxhp){
+      const [dx,dy]=DIRV[player.dir];
+      projectiles.push({who:'link', type:'beam', x:player.x+6, y:player.y+6, vx:dx*3.2, vy:dy*3.2, w:4,h:4});
+      sfx.beam();
+    }
+  }
+  player._atkHeld = held.attack();
+  // boomerang
+  if (player.hasBoomerang && held.boomer() && !boomerangObj && !player._bHeld){
+    const [dx,dy]=DIRV[player.dir];
+    boomerangObj={x:player.x+6,y:player.y+6,vx:dx*3,vy:dy*3,phase:'out',t:0,spin:0};
+    sfx.boom();
+  }
+  player._bHeld=held.boomer();
+
+  // movement (not while stabbing)
+  if (player.atk<=8){
+    let dx=0,dy=0;
+    if (held.up()) dy=-1; else if (held.down()) dy=1;
+    else if (held.left()) dx=-1; else if (held.right()) dx=1;
+    if (dx||dy){
+      player.dir = dy<0?'up':dy>0?'down':dx<0?'left':'right';
+      const sp=1.4;
+      const nx=player.x+dx*sp, ny=player.y+dy*sp;
+      const box={x:2,y:4,w:12,h:11}; // forgiving hitbox
+      if (!rectSolid(nx+box.x, player.y+box.y, box.w, box.h)) player.x=nx;
+      if (!rectSolid(player.x+box.x, ny+box.y, box.w, box.h)) player.y=ny;
+      tryUnlock();
+    }
+  }
+  // room exit through door gaps
+  const key=state.room;
+  if (key!=='basement'){
+    if (player.y < -2) startScroll('N');
+    else if (player.y > ROWS*TILE-14) startScroll('S');
+    else if (player.x < -2) startScroll('W');
+    else if (player.x > COLS*TILE-14) startScroll('E');
+  }
+  // stairs (short cooldown so exiting doesn't instantly re-trigger them)
+  if (player.stairCool>0) player.stairCool--;
+  if (R[key].tmpl==='stairs' && player.stairCool<=0){
+    const sx=5*TILE, sy=5*TILE;
+    if (Math.abs(player.x-sx)<8 && Math.abs(player.y-sy)<8){
+      sfx.stairs(); enterRoom('basement'); player.x=7.5*TILE; player.y=6.5*TILE;
+      player.stairCool=30;
+    }
+  }
+  if (key==='basement' && player.stairCool<=0){
+    const sx=7.5*TILE, sy=3*TILE;
+    if (Math.abs(player.x-sx)<8 && Math.abs(player.y-sy)<8){
+      sfx.stairs(); enterRoom('5,3'); player.x=5*TILE; player.y=6*TILE;
+      player.stairCool=30;
+    }
+  }
+  // pickups
+  const pbox={x:player.x+2,y:player.y+2,w:12,h:12};
+  for(const it of [...floorItems]){
+    if (overlap(pbox,{x:it.x,y:it.y,w:14,h:14})) pickup(it);
+  }
+  // sword hits
+  if (player.atk>4){
+    const sr=swordRect();
+    for(const e of [...enemies]){
+      if (player._swungHit.has(e)) continue;
+      if (overlap(sr,{x:e.x,y:e.y,w:e.w,h:e.h})){
+        player._swungHit.add(e);
+        hurtEnemy(e,1);
+      }
+    }
+  }
+}
+
+function startScroll(side){
+  const nb = neighbors(state.room)[side];
+  if (!R[nb]){ // clamp
+    player.x=Math.max(0,Math.min(player.x,(COLS-1)*TILE)); player.y=Math.max(0,Math.min(player.y,(ROWS-1)*TILE)); return;
+  }
+  scroll={side, t:0, from:state.room, to:nb, fromBg:renderRoomBG(state.room), toBg:null};
+  // prepare target
+  state.mode='scroll';
+}
+
+function updateEnemies(){
+  const px=player.x, py=player.y;
+  const pbox={x:px+2,y:py+3,w:12,h:12};
+  for(const e of [...enemies]){
+    if (e.inv>0) e.inv--;
+    if (e.stun>0){ e.stun--; continue; }
+    e.t++;
+    switch(e.type){
+      case 'keese': {
+        e.a += (Math.random()-0.5)*0.3;
+        const sp = 0.9+0.5*Math.sin(e.t*0.05);
+        e.x += Math.cos(e.a)*sp; e.y += Math.sin(e.a)*sp;
+        if (e.x<2*TILE||e.x>13.2*TILE) e.a=Math.PI-e.a;
+        if (e.y<2*TILE||e.y>8.2*TILE) e.a=-e.a;
+        break;
+      }
+      case 'gel': {
+        if (e.hop>0){ // mid-hop
+          e.hop--;
+          const nx=e.x+e.vx, ny=e.y+e.vy;
+          if (!rectSolid(nx,e.y,12,12)) e.x=nx;
+          if (!rectSolid(e.x,ny,12,12)) e.y=ny;
+        } else if (Math.random()<0.02){
+          const d=randDir(); e.vx=DIRV[d][0]*1.6; e.vy=DIRV[d][1]*1.6; e.hop=14;
+        }
+        break;
+      }
+      case 'stalfos': case 'goriya': {
+        const sp = e.type==='goriya'?0.8:0.7;
+        const [dx,dy]=DIRV[e.dir];
+        const nx=e.x+dx*sp, ny=e.y+dy*sp;
+        if (rectSolid(nx,ny,14,14) || Math.random()<0.01) e.dir=randDir();
+        else { e.x=nx; e.y=ny; }
+        if (e.type==='goriya'){
+          e.cool--;
+          if (e.cool<=0){
+            e.cool=120+Math.random()*120;
+            // throw boomerang at player axis
+            const ang=Math.atan2(py-e.y, px-e.x);
+            projectiles.push({who:'enemy', type:'eboomer', x:e.x+6,y:e.y+6, vx:Math.cos(ang)*2.2, vy:Math.sin(ang)*2.2, w:8,h:8, t:0, home:e});
+          }
+        }
+        break;
+      }
+      case 'wallmaster': {
+        if (e.phase==='hide'){
+          e.t--; e.x=-99; e.y=-99;
+          if (e.t<=0){
+            e.phase='crawl'; e.t=0;
+            // emerge from a random wall near player
+            const side=['N','S','W','E'][Math.floor(Math.random()*4)];
+            if(side==='N'){e.x=Math.max(2*TILE,Math.min(13*TILE,px)); e.y=2*TILE-8;}
+            if(side==='S'){e.x=Math.max(2*TILE,Math.min(13*TILE,px)); e.y=(ROWS-2)*TILE-6;}
+            if(side==='W'){e.x=2*TILE-8; e.y=Math.max(2*TILE,Math.min(8*TILE,py));}
+            if(side==='E'){e.x=(COLS-2)*TILE-6; e.y=Math.max(2*TILE,Math.min(8*TILE,py));}
+          }
+        } else {
+          const ang=Math.atan2(py-e.y, px-e.x);
+          e.x+=Math.cos(ang)*0.65; e.y+=Math.sin(ang)*0.65;
+          if (e.t++>240){ e.phase='hide'; e.t=90+Math.random()*90; }
+          // grab: send back to entrance
+          if (overlap(pbox,{x:e.x,y:e.y,w:14,h:14}) && player.inv<=0){
+            sfx.hurt(); player.inv=60;
+            enterRoom(ENTRANCE); player.x=7.5*TILE; player.y=8*TILE; player.dir='up';
+            toast('IT DRAGGED YOU BACK!');
+            return;
+          }
+        }
+        break;
+      }
+      case 'aquamentus': {
+        // drift up/down and slightly left/right
+        e.y = 3.2*TILE + Math.sin(e.t*0.02)*14;
+        e.x = e.baseX + Math.sin(e.t*0.013)*8;
+        e.cool--;
+        if (e.cool<=0){
+          e.cool=110;
+          for(const spread of [-0.35,0,0.35]){
+            const ang=Math.atan2(py-(e.y+8), px-(e.x+28))+spread;
+            projectiles.push({who:'enemy', type:'fireball', x:e.x+26,y:e.y+8, vx:Math.cos(ang)*1.8, vy:Math.sin(ang)*1.8, w:6,h:6});
+          }
+          beep(300,0.2,'sawtooth',0.1,-100);
+        }
+        break;
+      }
+    }
+    // contact damage
+    if (e.type!=='wallmaster' && overlap(pbox,{x:e.x,y:e.y,w:e.w,h:e.h})){
+      const dmg = e.type==='goriya'||e.type==='aquamentus' ? 2 : 1;
+      hurtPlayer(dmg, e.x+e.w/2);
+    }
+  }
+}
+
+function updateProjectiles(){
+  const pbox={x:player.x+2,y:player.y+3,w:12,h:12};
+  for(const p of [...projectiles]){
+    p.x+=p.vx; p.y+=p.vy; p.t=(p.t||0)+1;
+    let dead=false;
+    if (p.type==='eboomer' && p.t>50){ // return to thrower
+      const h=p.home;
+      if (h && enemies.includes(h)){
+        const ang=Math.atan2(h.y-p.y,h.x-p.x); p.vx=Math.cos(ang)*2.4; p.vy=Math.sin(ang)*2.4;
+        if (Math.hypot(h.x-p.x,h.y-p.y)<8) dead=true;
+      } else if (p.t>120) dead=true;
+    }
+    if (p.x<-8||p.x>COLS*TILE+8||p.y<-8||p.y>ROWS*TILE+8) dead=true;
+    if (p.who==='enemy'){
+      if (overlap(pbox,{x:p.x,y:p.y,w:p.w,h:p.h})){ hurtPlayer(1,p.x); dead=true; }
+    } else { // link beam
+      if (p.type==='beam' && rectSolid(p.x,p.y,p.w,p.h)) dead=true;
+      for(const e of [...enemies]){
+        if (overlap({x:p.x,y:p.y,w:p.w,h:p.h},{x:e.x,y:e.y,w:e.w,h:e.h})){
+          hurtEnemy(e,1); dead=true; break;
+        }
+      }
+    }
+    if (dead) projectiles.splice(projectiles.indexOf(p),1);
+  }
+  // link boomerang
+  if (boomerangObj){
+    const b=boomerangObj; b.t++; b.spin++;
+    if (b.phase==='out'){
+      b.x+=b.vx; b.y+=b.vy;
+      if (b.t>26 || rectSolid(b.x,b.y,8,8)) b.phase='back';
+    } else {
+      const ang=Math.atan2(player.y+6-b.y, player.x+6-b.x);
+      b.x+=Math.cos(ang)*3.4; b.y+=Math.sin(ang)*3.4;
+      if (Math.hypot(player.x+6-b.x, player.y+6-b.y)<10) boomerangObj=null;
+    }
+    if (boomerangObj){
+      for(const e of [...enemies]){
+        if (overlap({x:b.x,y:b.y,w:8,h:8},{x:e.x,y:e.y,w:e.w,h:e.h})){
+          if (e.type==='keese'||e.type==='gel') hurtEnemy(e,1,true);
+          else if (e.type!=='aquamentus'){ e.stun=90; sfx.hit(); }
+          b.phase='back';
+        }
+      }
+    }
+  }
+  for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
+}
+
+function updateScroll(){
+  const s=scroll; s.t++;
+  const D=32; // frames
+  if (s.t===1){ /* target bg rendered lazily below */ }
+  if (s.t>=D){
+    // land in the new room
+    const side=s.side;
+    enterRoom(s.to);
+    if (side==='N') player.y=(ROWS-1)*TILE-4;
+    if (side==='S') player.y=-2+4;
+    if (side==='W') player.x=(COLS-1)*TILE-4;
+    if (side==='E') player.x=2;
+    // nudge inside past walls
+    if (side==='N') player.y=(ROWS-2)*TILE-2;
+    if (side==='S') player.y=1*TILE+2;
+    if (side==='W') player.x=(COLS-2)*TILE-2;
+    if (side==='E') player.x=1*TILE+2;
+    scroll=null; state.mode='play';
+  }
+}
+
+// ---------------- rendering ----------------
+function renderRoomBG(key){
+  const c=document.createElement('canvas'); c.width=COLS*TILE; c.height=ROWS*TILE;
+  const g=c.getContext('2d');
+  const room=R[key];
+  const wallC='#2038ec', wallD='#0c1878', floorC='#0c0c2c', blockC='#2038ec';
+  // floor
+  g.fillStyle=floorC; g.fillRect(0,0,c.width,c.height);
+  // subtle floor grid
+  g.fillStyle='#101040';
+  for(let y=2;y<ROWS-2;y++)for(let x=2;x<COLS-2;x++) if((x+y)%2===0) g.fillRect(x*TILE,y*TILE,TILE,TILE);
+  const sol=buildSolids(key);
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const border = x<2||x>=COLS-2||y<2||y>=ROWS-2;
+    if (sol[y][x]){
+      g.fillStyle = border? wallC : blockC;
+      g.fillRect(x*TILE,y*TILE,TILE,TILE);
+      g.fillStyle = wallD;
+      g.fillRect(x*TILE,y*TILE,TILE,2); g.fillRect(x*TILE,y*TILE,2,TILE);
+      g.fillStyle='#4a5cff';
+      g.fillRect(x*TILE+2,y*TILE+2,TILE-4,TILE-4);
+      g.fillStyle= border? wallC : '#3048f0';
+      g.fillRect(x*TILE+4,y*TILE+4,TILE-8,TILE-8);
+    } else if (border){
+      // open doorway floor
+      g.fillStyle='#000'; g.fillRect(x*TILE,y*TILE,TILE,TILE);
+    }
+  }
+  // stairs tile
+  if (room.tmpl==='stairs'){
+    g.fillStyle='#000'; g.fillRect(5*TILE,5*TILE,TILE,TILE);
+    g.fillStyle='#666';
+    for(let i=0;i<4;i++) g.fillRect(5*TILE, 5*TILE+i*4, TILE-i*4, 3);
+  }
+  if (room.tmpl==='basement'){
+    g.fillStyle='#000'; g.fillRect(7*TILE,3*TILE,2*TILE,TILE);
+    g.fillStyle='#666';
+    for(let i=0;i<4;i++) g.fillRect(7*TILE, 3*TILE+i*4, 2*TILE-i*6, 3);
+  }
+  return c;
+}
+const bgCache={};
+function roomBG(key){
+  const ck = key+'|'+['N','S','W','E'].map(s=>doorState(key,s)).join('');
+  if (!bgCache[ck]) bgCache[ck]=renderRoomBG(key);
+  return bgCache[ck];
+}
+
+function drawDoors(g, key, ox, oy){
+  for(const d of doorRects(key)){
+    if (d.st==='locked'){
+      g.fillStyle='#c8a000'; g.fillRect(ox+d.x, oy+d.y, d.w, d.h);
+      g.fillStyle='#806000';
+      g.fillRect(ox+d.x+d.w/2-2, oy+d.y+d.h/2-3, 4, 6); // keyhole
+      g.fillStyle='#f8d038'; g.fillRect(ox+d.x+1, oy+d.y+1, d.w-2, 2);
+    } else { // shut
+      g.fillStyle='#585858'; g.fillRect(ox+d.x, oy+d.y, d.w, d.h);
+      g.fillStyle='#303030'; g.fillRect(ox+d.x+2, oy+d.y+2, d.w-4, d.h-4);
+    }
+  }
+}
+
+function drawSpriteAt(name, x, y, flip){
+  const s=sprite(name, flip);
+  ctx.drawImage(s, Math.round(x), Math.round(y+PLAY_Y));
+}
+function drawSword(){
+  if (player.atk<=0) return;
+  const ext = player.atk>10 ? 8 : 13; // stab out
+  const px=player.x, py=player.y+PLAY_Y;
+  ctx.fillStyle='#c0c0d8';
+  const hilt='#a05018';
+  switch(player.dir){
+    case 'up':
+      ctx.fillRect(px+7, py-ext, 3, ext); ctx.fillStyle=hilt; ctx.fillRect(px+5, py-2, 7, 3); break;
+    case 'down':
+      ctx.fillRect(px+6, py+14, 3, ext); ctx.fillStyle=hilt; ctx.fillRect(px+4, py+13, 7, 3); break;
+    case 'left':
+      ctx.fillRect(px-ext, py+7, ext, 3); ctx.fillStyle=hilt; ctx.fillRect(px-2, py+5, 3, 7); break;
+    case 'right':
+      ctx.fillRect(px+15, py+7, ext, 3); ctx.fillStyle=hilt; ctx.fillRect(px+14, py+5, 3, 7); break;
+  }
+}
+function drawPlayer(){
+  if (player.inv>0 && (state.frame>>2)%2===0 && state.mode==='play') return; // flicker
+  let name='link_down', flip=false;
+  if (player.dir==='up') name='link_up';
+  else if (player.dir==='left'){ name='link_side'; flip=true; }
+  else if (player.dir==='right') name='link_side';
+  // little walk bob
+  const bob = (Math.floor(player.x+player.y)>>3)%2 ? 0 : 0;
+  drawSpriteAt(name, player.x, player.y+bob, flip);
+  drawSword();
+}
+function drawEnemy(e){
+  const fl = (state.frame>>3)%2===0;
+  if (e.inv>0 && (state.frame>>1)%2===0) return;
+  switch(e.type){
+    case 'keese': drawSpriteAt(fl?'keese0':'keese1', e.x, e.y); break;
+    case 'gel': drawSpriteAt('gel', e.x, e.y + (e.hop>0? -2:0)); break;
+    case 'stalfos': drawSpriteAt('stalfos', e.x, e.y, fl); break;
+    case 'goriya': drawSpriteAt('goriya', e.x, e.y, e.dir==='left'); break;
+    case 'wallmaster': if(e.phase==='crawl') drawSpriteAt('wallmaster', e.x, e.y, player.x<e.x); break;
+    case 'aquamentus': drawSpriteAt('aquamentus', e.x, e.y); break;
+  }
+}
+function drawItem(it){
+  const bob = Math.sin(state.frame*0.08)*1.5;
+  if (it.type==='triforce'){
+    if ((state.frame>>3)%2===0){ // sparkle
+      ctx.fillStyle='#fff'; ctx.fillRect(it.x-4+Math.random()*24, PLAY_Y+it.y-4+Math.random()*20, 2,2);
+    }
+    drawSpriteAt('triforce', it.x, it.y+bob);
+  }
+  else if (it.type==='heartcontainer') drawSpriteAt('heartbig', it.x, it.y+bob);
+  else drawSpriteAt(it.type==='heart'?'heart':it.type, it.x, it.y);
+}
+function drawProjectile(p){
+  const y=p.y+PLAY_Y;
+  if (p.type==='fireball'){
+    ctx.fillStyle = (state.frame>>2)%2? '#f83800':'#f8b800';
+    ctx.beginPath(); ctx.arc(p.x, y, 3.5, 0, 7); ctx.fill();
+  } else if (p.type==='beam'){
+    ctx.fillStyle='#c0e8ff'; ctx.fillRect(p.x-1, y-1, 4, 4);
+    ctx.fillStyle='#5ab038'; ctx.fillRect(p.x, y, 2, 2);
+  } else if (p.type==='eboomer'){
+    ctx.save(); ctx.translate(p.x, y); ctx.rotate(p.t*0.4);
+    ctx.drawImage(sprite('boomerang'), -8, -8); ctx.restore();
+  }
+}
+function drawOldManRoom(){
+  drawSpriteAt('oldman', 7.5*TILE, 3.2*TILE);
+  const fl=(state.frame>>3)%2===0;
+  drawSpriteAt('flame', 5.5*TILE, 3.2*TILE+(fl?0:1));
+  drawSpriteAt('flame', 9.5*TILE, 3.2*TILE+(fl?1:0));
+  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace'; ctx.textAlign='center';
+  ctx.fillText('THE BOW WAITS BELOW', 128, PLAY_Y+6.6*TILE);
+  ctx.fillText('THE EASTERN WING.', 128, PLAY_Y+7.3*TILE);
+  ctx.textAlign='left';
+}
+
+// ---------------- HUD ----------------
+const MAP_ORIGIN={x:16,y:12}, MCW=8, MCH=6;
+function drawHUD(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,HUD_H);
+  // minimap (grey frame)
+  ctx.fillStyle='#101010'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, 6*MCW+4, 6*MCH+4);
+  for(let r=0;r<6;r++)for(let c=0;c<6;c++){
+    const k=c+','+r; if(!R[k]) continue;
+    const show = player.hasMap || state.visited.has(k);
+    if (!show) continue;
+    ctx.fillStyle = state.visited.has(k) ? '#3868f8' : '#20348c';
+    ctx.fillRect(MAP_ORIGIN.x+c*MCW, MAP_ORIGIN.y+r*MCH, MCW-1, MCH-1);
+  }
+  // compass: triforce room blinks red
+  if (player.hasCompass && (state.frame>>4)%2===0){
+    ctx.fillStyle='#f83800';
+    ctx.fillRect(MAP_ORIGIN.x+3*MCW+2, MAP_ORIGIN.y+0*MCH+1, 3, 3);
+  }
+  // current room blinking green
+  if (state.room!=='basement'){
+    const [c,r]=state.room.split(',').map(Number);
+    if ((state.frame>>3)%2===0){
+      ctx.fillStyle='#80f880';
+      ctx.fillRect(MAP_ORIGIN.x+c*MCW+2, MAP_ORIGIN.y+r*MCH+1, 3, 3);
+    }
+  }
+  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
+  ctx.fillText('LEVEL-1', MAP_ORIGIN.x, 9);
+  // keys
+  ctx.drawImage(sprite('key'), 84, 14);
+  ctx.fillText('x'+player.keys, 100, 26);
+  // items B/A boxes
+  boxItem(140, 10, 'B', player.hasBoomerang?'boomerang':null);
+  boxItem(166, 10, 'A', 'sword');
+  if (player.hasBow) ctx.drawImage(sprite('bow'), 196, 14);
+  if (player.hasMap) ctx.drawImage(sprite('map'), 214, 14);
+  if (player.hasCompass) ctx.drawImage(sprite('compass'), 232, 16);
+  // hearts
+  ctx.fillStyle='#f83800'; ctx.fillText('-LIFE-', 140, 38);
+  const maxH=player.maxhp/2;
+  for(let i=0;i<maxH;i++){
+    const full = player.hp >= (i+1)*2, half = !full && player.hp===i*2+1;
+    const x=140+i*10, y=42;
+    ctx.fillStyle = full||half ? '#f83800' : '#401010';
+    // little heart
+    heartShape(x,y, full? '#f83800' : half? '#a83020':'#401010', half);
+  }
+  if (state.msgTimer>0){
+    ctx.fillStyle='#f8f8f8'; ctx.textAlign='center';
+    ctx.fillText(state.msg, 128, HUD_H-2); ctx.textAlign='left';
+  }
+}
+function heartShape(x,y,color,half){
+  ctx.fillStyle=color;
+  ctx.fillRect(x,y+1,3,3); ctx.fillRect(x+4,y+1,3,3);
+  ctx.fillRect(x,y+2,7,3); ctx.fillRect(x+1,y+5,5,2); ctx.fillRect(x+2,y+7,3,1);
+  if (half){ ctx.fillStyle='#401010'; ctx.fillRect(x+4,y,4,9); }
+}
+function boxItem(x,y,label,item){
+  ctx.strokeStyle='#3868f8'; ctx.lineWidth=1;
+  ctx.strokeRect(x+0.5,y+0.5,22,22);
+  ctx.fillStyle='#f8f8f8'; ctx.fillText(label, x+9, y-1);
+  if (item==='sword'){
+    ctx.fillStyle='#c0c0d8'; ctx.fillRect(x+10, y+4, 3, 12);
+    ctx.fillStyle='#a05018'; ctx.fillRect(x+7, y+14, 9, 3); ctx.fillRect(x+10, y+16, 3, 4);
+  } else if (item==='boomerang'){
+    ctx.drawImage(sprite('boomerang'), x+3, y+3);
+  }
+}
+
+// ---------------- screens ----------------
+function drawTitle(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  ctx.drawImage(sprite('triforce'), 120, 40);
+  ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
+  ctx.fillText('THE FIRST LABYRINTH', 128, 90);
+  ctx.fillStyle='#3868f8';
+  ctx.fillText('LEVEL 1 - THE EAGLE', 128, 108);
+  ctx.fillStyle='#888'; ctx.font='8px monospace';
+  ctx.fillText('A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 128);
+  ctx.drawImage(sprite('link_down'), 120, 140);
+  ctx.fillStyle = (state.frame>>4)%2===0 ? '#f8f8f8':'#555';
+  ctx.font='10px monospace';
+  ctx.fillText('PRESS ENTER', 128, 190);
+  ctx.textAlign='left';
+}
+function drawDead(){
+  ctx.fillStyle='rgba(96,0,0,0.55)'; ctx.fillRect(0,PLAY_Y,256,176);
+  ctx.fillStyle='#f8f8f8'; ctx.font='12px monospace'; ctx.textAlign='center';
+  ctx.fillText('YOU HAVE FALLEN', 128, 120);
+  ctx.font='8px monospace';
+  ctx.fillText('PRESS ENTER TO TRY AGAIN', 128, 140);
+  ctx.textAlign='left';
+}
+function drawWin(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  const t=state.frame;
+  ctx.save(); ctx.translate(128,80);
+  const s=1.5+Math.sin(t*0.05)*0.15;
+  ctx.scale(s,s);
+  ctx.drawImage(sprite('triforce'), -8, -8);
+  ctx.restore();
+  for(let i=0;i<10;i++){
+    ctx.fillStyle= i%2? '#f8d038':'#fff';
+    ctx.fillRect((t*3+i*47)%256, (i*23+t)%232, 2, 2);
+  }
+  ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
+  ctx.fillText('YOU GOT THE TRIFORCE FRAGMENT!', 128, 130);
+  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
+  ctx.fillText('THE FIRST LABYRINTH IS CONQUERED.', 128, 150);
+  ctx.fillText('PRESS ENTER FOR TITLE', 128, 170);
+  ctx.drawImage(sprite('link_down'), 120, 185);
+  ctx.textAlign='left';
+}
+
+// ---------------- main loop ----------------
+function frame(){
+  state.frame++;
+  if (state.msgTimer>0) state.msgTimer--;
+
+  if (state.mode==='title'){ drawTitle(); requestAnimationFrame(frame); return; }
+  if (state.mode==='win'){ drawWin(); requestAnimationFrame(frame); return; }
+
+  if (state.mode==='play'){
+    updatePlayer();
+    if (state.mode==='play'){ // player update may trigger scroll/death
+      updateEnemies();
+      updateProjectiles();
+    }
+  }
+  if (state.mode==='scroll') updateScroll();
+
+  // ---- draw ----
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  if (state.mode==='scroll' && scroll){
+    const D=32, p=scroll.t/D;
+    const dx = scroll.side==='W'?1:scroll.side==='E'?-1:0;
+    const dy = scroll.side==='N'?1:scroll.side==='S'?-1:0;
+    const ox = Math.round(dx*p*COLS*TILE), oy=Math.round(dy*p*ROWS*TILE);
+    ctx.drawImage(roomBG(scroll.from), ox, PLAY_Y+oy);
+    ctx.drawImage(roomBG(scroll.to), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+    drawDoors(ctx, scroll.from, ox, PLAY_Y+oy);
+    drawDoors(ctx, scroll.to, ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+  } else {
+    ctx.drawImage(roomBG(state.room), 0, PLAY_Y);
+    drawDoors(ctx, state.room, 0, PLAY_Y);
+    if (R[state.room].tmpl==='oldman') drawOldManRoom();
+    for(const it of floorItems) drawItem(it);
+    for(const e of enemies) drawEnemy(e);
+    for(const p of projectiles) drawProjectile(p);
+    if (boomerangObj){
+      ctx.save(); ctx.translate(boomerangObj.x, boomerangObj.y+PLAY_Y);
+      ctx.rotate(boomerangObj.spin*0.35);
+      ctx.drawImage(sprite('boomerang'), -8, -8); ctx.restore();
+    }
+    for(const f of effects){
+      ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8d038';
+      const r=16-f.t;
+      ctx.fillRect(f.x+8-r/2, PLAY_Y+f.y+8-r/2, 2, 2);
+      ctx.fillRect(f.x+8+r/2, PLAY_Y+f.y+8-r/2, 2, 2);
+      ctx.fillRect(f.x+8-r/2, PLAY_Y+f.y+8+r/2, 2, 2);
+      ctx.fillRect(f.x+8+r/2, PLAY_Y+f.y+8+r/2, 2, 2);
+    }
+    drawPlayer();
+  }
+  drawHUD();
+  if (state.mode==='dead') drawDead();
+  requestAnimationFrame(frame);
+}
+Music.initTrack();
+enterRoom(ENTRANCE);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
