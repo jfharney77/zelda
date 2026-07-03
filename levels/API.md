@@ -1,0 +1,118 @@
+# Level Plugin API
+
+Each level is ONE self-contained file `levels/levelN.js`, loaded after the
+engine. Wrap everything in an IIFE: `(function(){ ... })();`. Use only the
+global `GameAPI` — never touch engine internals or other files.
+
+## Hard rules
+
+1. **All pixel art and hint text must be ORIGINAL.** Draw sprites from
+   scratch in the 8-bit style. Do not copy ROM graphics, and do not quote
+   text from the original game. Layouts are original approximations of the
+   classic dungeon silhouettes.
+2. **Namespace everything custom** with your level prefix: enemy types,
+   item types, and sprite names must start with `lN_` (e.g. `l4_vire`).
+   Built-in names (below) may be reused freely.
+3. Your boss **must always take damage from `src === 'bomb'`** (no
+   permanent immunity), so the player can never soft-lock and tests pass.
+4. Create ONLY `levels/levelN.js`. No other file edits.
+
+## Registration calls
+
+```js
+GameAPI.registerLevel(4, {
+  name:'SNAKE',            // short uppercase codename shown on the clear screen
+  entrance:'3,5',          // room key "col,row" on a 6x6 grid (col 0-5, row 0-5; row 0 = top)
+  bossRoom:'3,1',          // triforceRoom must be DIRECTLY NORTH of bossRoom
+  triforceRoom:'3,0',      //   (the boss-door open/shut logic assumes this N/S pair)
+  stairsRoom:'5,3',        // or null. If set: that room needs tmpl:'stairs',
+                           //   and rooms must include a 'basement' entry with an item.
+  rooms:{ '3,5':{ tmpl:'plain', enemies:[] }, ... }
+});
+```
+
+### Room schema
+```js
+'c,r': {
+  tmpl:'plain'|'blocks'|'boss'|'stairs'|'oldman'|'basement',
+  enemies:['keese','l4_vire',...],   // spawned on entry (respawn unless room has a drop)
+  drop:'key'|'bombs'|'<item>',       // appears when the room is cleared. 'bombs' is farmable.
+  item:'map'|'compass'|'triforce'|'<custom>',  // lies on the floor
+  lockN:true,                        // locks THIS room's north door (only N locks exist)
+  text:['LINE ONE','LINE TWO'],      // for tmpl:'oldman' (original text only!)
+}
+```
+Doors exist automatically wherever two rooms are grid-adjacent. Locked
+doors need keys: ensure `key` drops ≥ number of `lockN` flags, reachable
+before the locks they open. The boss door (bossRoom→triforceRoom) opens
+automatically when the boss dies; a heart container also spawns.
+
+### Built-in enemies (reusable)
+`keese, gel, stalfos, goriya, wallmaster, rope, zol, darknut, bubble`
+and bosses `aquamentus, dodongo, manhandla`
+(dodongo only takes bomb damage; manhandla = 4 heads; bubble is
+invincible and numbs the sword — never put a bubble in a `drop` room
+without other enemies... actually bubbles are ignored for room-clearing,
+so they're safe anywhere).
+
+### Custom enemies
+```js
+GameAPI.registerEnemy('l4_vire', {
+  hp:2,                 // starting hp (or set in init)
+  contactDmg:1,         // half-hearts of touch damage (2 = one heart)
+  boss:false,           // true → counts as the level boss (door opens when the
+                        //   last boss-flagged enemy dies); immune to boomerang
+  undying:false,        // true → ignored for room-clear checks (like bubbles)
+  sprite:'l4_vire',     // default draw = this sprite, auto-flipped when dir==='left'
+  init(e, api){},       // optional: e has {x,y,w:14,h:14,dir,t:0,...}; add fields freely
+  update(e, api){},     // called every frame; move e.x/e.y yourself
+  draw(e, api){},       // optional custom draw; else sprite is used
+  onHurt(e, dmg, src, api){ return false; }, // optional; return false to negate the hit
+                        // src: 'sword'|'beam'|'boomer'|'bomb'. NEVER negate 'bomb' on a boss.
+  onDeath(e, api){},    // optional: e.g. spawn minions via api.enemies.push({...})
+});
+```
+
+### Custom items (trophies / power-ups)
+```js
+GameAPI.registerItem('l4_ladder', {
+  sprite:'l4_ladder',
+  toast:'YOU GOT THE LADDER',
+  onPickup(api){ api.player.l4_hasLadder=true; },
+});
+```
+Special engine flag: `api.player.magicKey=true` makes all locked doors
+open without consuming keys (intended for a level-8-style magical key).
+
+### Sprites
+```js
+GameAPI.registerSprites({ l4_vire:[ '....rrrr....', ... ] });
+```
+Rows of palette characters, `.` = transparent, auto-padded; any width/height
+(16x12-ish for normal enemies, up to ~32 wide for bosses). Palette chars:
+`g` green(tunic) `f` skin `h` brown `k` black `w` white `r` red `o` orange
+`y` yellow `b` blue `m` teal `d` dark-green `p` sand `u` pale-blue
+
+## GameAPI helpers available in init/update/draw/onHurt/onDeath
+
+- `TILE`(16) `COLS`(16) `ROWS`(11) — play area is 16x11 tiles; walls are 2
+  tiles thick; keep enemies inside x∈[32,208], y∈[32,128] roughly.
+- `player` — {x,y,dir,hp,...} (read for AI; don't teleport the player)
+- `enemies`, `projectiles`, `floorItems` — live arrays
+- `fireball(x,y,vx,vy)` — spawn an enemy fireball projectile
+- `rectSolid(x,y,w,h)` — collision test against walls/blocks
+- `overlap(a,b)` — AABB test on {x,y,w,h}
+- `DIRV` — {up:[0,-1],...}; `randDir()`
+- `hurtPlayer(dmg, sourceX)` — dmg in half-hearts
+- `drawSpriteAt(name,x,y,flip)` — for custom draw() (y is room-relative)
+- `sfx.hit() .enemyDie() ...`, `beep(freq,dur,type,vol,slide)`
+- `state.frame` — global frame counter; `LS` — current level state
+- `keys` — live keyboard map (lowercase), if your gimmick needs an extra key
+
+## Validate before finishing
+
+```bash
+cd /home/john/fable5/zelda/levels
+node harness.js level4.js
+```
+Must print `VALIDATION PASSED`. Fix everything it reports.

@@ -1,8 +1,12 @@
-# The First Labyrinths — Levels 1–3
+# The Nine Labyrinths — Levels 1–9
 
-A fan-made homage to the early dungeons of the classic NES action-adventure,
+A fan-made homage to the dungeons of the classic NES action-adventure,
 built from scratch: original code, original pixel art (drawn in the 8-bit
 style, not extracted from any ROM), and original hint text.
+
+Levels 1–3 live in `index.html`; levels 4–9 are plugin files under
+`levels/` registered through the `GameAPI` documented in `levels/API.md`
+(validate a level file with `node levels/harness.js levelN.js`).
 
 ## Run it
 
@@ -27,7 +31,7 @@ python3 -m http.server 8080
 
 ## The dungeons
 
-Three labyrinths laid out in the silhouettes of the original first quest,
+Nine labyrinths laid out in the silhouettes of the original first quest,
 played in sequence — clear one Triforce fragment to unlock the next.
 
 ### Level 1 — The Eagle (14 rooms)
@@ -52,6 +56,41 @@ played in sequence — clear one Triforce fragment to unlock the next.
   and it grows faster as each one falls.
 - **Items:** 4 keys, bombs, the raft (basement under the western arm),
   heart container, the final Triforce fragment.
+
+### Level 4 — The Snake (14 rooms, serpentine path)
+Vires (blue imps that split into two Keese), Zols, Keese, Bubbles.
+Boss: **Gleeok**, a two-headed dragon — sever both weaving heads.
+Prize: the stepladder.
+
+### Level 5 — The Lizard (13 rooms)
+Gibdos (tough mummies), Pols Voice (hopping ghosts), a mid-dungeon
+armored miniboss that only bombs can crack. Boss: **Digdogger**, a giant
+urchin — steel slides off until a bomb blast (or the whistle, press V)
+shrinks it down to a killable core. Prize: the whistle.
+
+### Level 6 — The Dragon (14 rooms)
+Teleporting Wizzrobes, red Vires, Zols, Bubbles. Boss: **Gohma**, an
+armored crab whose eye blinks open and shut — blades only bite while the
+eye is open; bombs always work. Prize: the wizard's rod (basement).
+
+### Level 7 — The Demon (16 rooms, horned-face layout)
+Ropes, Goriyas, Stalfos, and **Moldorm** — a segmented worm whose head
+hides behind its tail; whittle the segments first. Boss: a harder
+**Aquamentus** rematch with Keese in the room. Prize: the red candle
+(basement).
+
+### Level 8 — The Lion (16 rooms, knight gauntlet)
+Heavy Darknut patrols, Gibdos, Zols, Keese, Bubbles. Boss: **elder
+Gohma**, a blue crab with triple-fireball spreads and the same blinking
+eye. Prize: the **magical key** — after the optional tail-hook gauntlet,
+locked doors never cost you a key again.
+
+### Level 9 — The Skull (16 rooms, eye-socket gaps in the map)
+The finale: Like Likes that latch on and squeeze, elite Wizzrobes,
+Darknuts, Wallmasters, Bubbles. Boss: **the demon king** — invisible,
+teleporting, hurling fireballs from the dark; every hit reveals and stuns
+him briefly. Prize: the silver arrow (basement), and the reassembled
+Triforce.
 
 Per-dungeon state is faithful to the original: the map and compass you find
 only chart the dungeon they belong to, while your sword, boomerang, bombs,

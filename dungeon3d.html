@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The First Labyrinths — 3D Explorer</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;height:100%;}
+  body{display:flex;align-items:center;justify-content:center;flex-direction:column;}
+  canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#000;}
+  #note{color:#777;font:12px monospace;margin-top:8px;text-align:center;line-height:1.5;}
+  #note a{color:#4ec98b;}
+</style>
+</head>
+<body>
+<canvas id="game" width="512" height="320"></canvas>
+<div id="note">
+  Arrows/WASD: walk &nbsp; 1/2/3: switch labyrinth &nbsp; M: music on/off<br>
+  3D explorer of the same labyrinths — all doors stand open here
+  (<span style="color:#d8b838">gold arch</span> = locked in the game,
+  <span style="color:#c04848">red arch</span> = boss door).
+  Faded items mark where clear-rewards drop.<br>
+  <a href="index.html">&larr; play the 2D game</a> &nbsp;·&nbsp;
+  <a href="overworld.html">overworld</a>
+</div>
+<script>
+"use strict";
+// ============================================================
+// THE FIRST LABYRINTHS — 3D EXPLORER (fan homage, original art)
+// Same room layouts as index.html, rendered as a perspective
+// voxel diorama. Explorer only: no combat, all doors passable.
+// ============================================================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+function fit(){ const s = Math.max(1, Math.floor(Math.min(window.innerWidth/512, (window.innerHeight-70)/320)));
+  canvas.style.width=(512*s)+'px'; canvas.style.height=(320*s)+'px'; }
+window.addEventListener('resize', fit); fit();
+
+const TILE=16, COLS=16, ROWS=11;                 // room = 256 x 176 world units
+const W=512, H=320;
+
+// ---------------- perspective camera ----------------
+// world: x across (0..256), py depth in room coords (0=north/far, 176=south/near),
+// h = height above the floor. Camera high above and south of the room.
+const CAM = { D:250, F:500, H:230, HOR:-190, CX:W/2 };
+function zOf(py){ return CAM.D + (ROWS*TILE - py); }
+function P(px, h, py){
+  const z = zOf(py);
+  return [ CAM.CX + CAM.F*(px-COLS*TILE/2)/z, CAM.HOR + CAM.F*(CAM.H-h)/z ];
+}
+function quad(a,b,c,d,color){
+  ctx.fillStyle=color; ctx.beginPath();
+  ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.lineTo(c[0],c[1]); ctx.lineTo(d[0],d[1]);
+  ctx.closePath(); ctx.fill();
+}
+function shade(hex, f){ // multiply a #rrggbb by f
+  const n=parseInt(hex.slice(1),16);
+  const r=Math.min(255,Math.round(((n>>16)&255)*f)), g=Math.min(255,Math.round(((n>>8)&255)*f)),
+        b=Math.min(255,Math.round((n&255)*f));
+  return '#'+((1<<24)|(r<<16)|(g<<8)|b).toString(16).slice(1);
+}
+
+// ---------------- palette (matches index.html) ----------------
+const PAL = { g:'#5ab038', f:'#fcbc8c', h:'#a05018', k:'#111111', w:'#f8f8f8',
+  r:'#d83030', o:'#e07820', y:'#f8d038', b:'#4060c8', m:'#40a890', d:'#207040',
+  p:'#e8d8a0', u:'#8888c8' };
+// dungeon greens, tuned to the classic teal-green diorama look
+const GTOP='#4ec98b', GGROUT='#2c8a58', GSIDE='#12442c', GFRONT='#1a5c3a', GDARK='#071a10';
+
+// ---------------- sprites (same original pixel art as the 2D game) ----------------
+const SPR = {
+link_down:["......hhhh......",".....hhhhhh.....",".....hhhhhh.....",".....fkffkf.....",".....ffffff.....","......ffff......","....gggggggg....","...fgggggggg....","...fggggggggf...","....gggggggg....","....gggggggg....",".....gg..gg.....",".....hh..hh....."],
+link_up:["......hhhh......",".....hhhhhh.....",".....hhhhhh.....",".....hhhhhh.....",".....hhhhhh.....","......gggg......","....gggggggg....","...fgggggggg....","...fggggggggf...","....gggggggg....","....gggggggg....",".....gg..gg.....",".....hh..hh....."],
+link_side:["......hhhh......",".....hhhhhh.....",".....hhhhhh.....",".....ffffkf.....",".....ffffff.....","......ffff......",".....gggggg.....",".....gggggg.....",".....ggggggf....",".....gggggg.....",".....gggggg.....",".....gg.gg......",".....hh.hh......"],
+keese0:["................","................",".b...........b..",".bb..kkkkk..bb..","..bbbkkkkkbbb...","...bbkkrkkbb....","....bkkkkkb.....",".....kk.kk......"],
+keese1:["................","................","................",".....kkkkk......",".bbbbkkkkkbbbb..","bbb..kkrkk..bbb.",".....kkkkk......",".....kk.kk......"],
+gel:["................","................","......kkkk......",".....kkkkkk.....","....kkukkukk....","....kkkkkkkk....","....kkkkkkkk....",".....k.kk.k....."],
+stalfos:[".....wwwwww.....","....wwwwwwww....","....wkkwwkkw....","....wwwwwwww....",".....w.ww.w.....","......wwww......","....w.wwww.w....","...ww.wwww.ww...","...w..wwww..w...","......wwww......",".....ww..ww.....",".....w....w.....","....ww....ww...."],
+goriya:["...oo......oo...","...ooo....ooo...","...oooooooooo...","...ookoookoo....","...oooooooooo...","....oooooooo....","...oooooooooo...","..oo.oooooo.oo..","..o..oooooo..o..",".....oooooo.....",".....oo..oo.....","....ooo..ooo...."],
+wallmaster:["...mm.mm.mm.....","...mm.mm.mm.mm..","..mmmmmmmmm.mm..",".mmmmmmmmmmmmm..",".mmmmmmmmmmmm...","..mmmmmmmmmm....","...mmmmmmmm.....","....mmmmmm......","....mmmmmm......"],
+oldman:[".....ffffff.....","....ffffffff....","....fkffffkf....","....ffffffff....","...wwwwwwwwww...","...wwwwwwwwww...","....wwwwwwww....","....oooooooo....","...oooooooooo...","...oooooooooo...","...oooooooooo...","....oo....oo...."],
+flame:[".......r........","...r...rr...r...","...rr..rrr..r...","...rrr.rrr.rr...","...rrrrrrrrrr...","...ryyrryyrrr...","....ryyyyyrr....","....yyyyyyy.....",".....yyyyy......"],
+key:["......yyy.......",".....y...y......",".....y...y......","......yyy.......",".......y........",".......y........",".......yy.......",".......y........",".......yy......."],
+map:["....pppppppp....","....p......p....","....p.bbbb.p....","....p....b.p....","....p.bb.b.p....","....p..b.b.p....","....p..bbb.p....","....p......p....","....pppppppp...."],
+compass:[".......rr.......","......rrrr......",".....rryyrr.....","...rrryyyyrrr...",".....rryyrr.....","......rrrr......",".......rr......."],
+boomerang:["....hh..........","....hhh.........",".....hhh........","......hhh.......",".......hhh......","........hhh.....",".........hh....."],
+boomerang_m:["....bb..........","....bbb.........",".....bbb........","......bbb.......",".......bbb......","........bbb.....",".........bb....."],
+bow:["......hh........",".....h..hw......","....h....w......","....h....w......","....h....w......",".....h..hw......","......hh........"],
+triforce:[".......yy.......","......yyyy......",".....yyyyyy.....","....yyyyyyyy....","...yyyyyyyyyy...","..yyyyyyyyyyyy..",".yyyyyyyyyyyyyy.","yyyyyyyyyyyyyyyy"],
+rope:["................","................","....oooo........","...okoooo.......","...oooooo.......","...ooo..oooooo..","....oooooooooo..",".........oo.oo.."],
+zol:["................",".....dddddd.....","....dddddddd....","...dddddddddd...","...ddkddddkdd...","...dddddddddd...","...dddddddddd...","....dd.dd.dd...."],
+darknut:[".....rrrrrr.....","....rrrrrrrr....","....rkkrrkkr....","....rrrrrrrr....","..wwrrrrrrrrrr..",".wwwwrrrrrrrr...",".wwww.rrrrrr....",".wwww.rrrrrr....",".www..rrrrrr....","......rr..rr....",".....rrr..rrr..."],
+bubble:[".....w..w.......","...w.kkkk.w.....","....kkwwkk......","..w.kwkkwk.w....","....kkkkkk......","...w.kkkk.w.....",".....w..w......."],
+bombs:[".......k........","......k.........",".....bbbb.......","....bbbbbb......","....bwbbbb......","....bbbbbb......",".....bbbb......."],
+raft:["................","...hhhhhhhhhh...","...h.h.h.h.h....","...hhhhhhhhhh...","...h.h.h.h.h....","...hhhhhhhhhh..."],
+manhead:[".....rrrrrr.....","....rrrrrrrr....","...rrwrrrrwrr...","...rrrrrrrrrr...","...rrwrwwrwrr...","....rrrrrrrr....",".....rrrrrr.....","......dddd......"],
+manbody:["......dddd......","....dddddddd....","...dddddddddd...","...dddddddddd...","....dddddddd....","......dddd......"],
+dodongo:["........dddddddddd......",".....dddddddddddddd.....","...dddkddddddddddddd....","..ydddddddddddddddddd...",".yydddddddddddddddddd...","..ydddddddddddddddddd...","...ddddddddddddddddddd..","....ddd..dddd..ddd..dd..","....dd...dd....dd...dd.."],
+aquamentus:["..............dddd..yy..........",".............ddddddyy...........","............dddddddy............","...........ddkdddddd............","..........ddddddddddd...........",".....rrr.ddddddddddddd..........","......r.dddddddddddddddd........",".......ddddddddddddddddddd......","......ddyyddddddddddddddddd.....",".....ddyyyydddddddddddddddd.....","....ddyyyyyddddddddddddddddd....","....ddyyyyyddddddddddddddddd....",".....ddyyyddddddddddddddddd.....","......ddddddddddddddddddddd.....",".......ddddddddddddddddddd......","........dddddddddddddddd........",".........dddd......dddd.........","........ddddd......ddddd........","........ddd..........ddd........"],
+};
+
+// ---------------- dungeon layouts (identical to index.html) ----------------
+const LEVELS = {
+ 1: { name:'EAGLE', entrance:'3,5', bossRoom:'3,1', triforceRoom:'3,0', stairsRoom:'5,3',
+  rooms:{
+   '3,5':{tmpl:'plain', enemies:[]},
+   '2,5':{tmpl:'blocks', enemies:['keese','keese','keese'], drop:'key'},
+   '4,5':{tmpl:'blocks', enemies:['gel','gel','gel','gel','gel'], drop:'key'},
+   '3,4':{tmpl:'plain',  enemies:['gel','gel','gel'], lockN:true},
+   '2,4':{tmpl:'blocks', enemies:['stalfos','stalfos','stalfos'], item:'map'},
+   '0,3':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+   '1,3':{tmpl:'plain',  enemies:['stalfos','stalfos'], item:'compass'},
+   '2,3':{tmpl:'blocks', enemies:['stalfos','stalfos','stalfos']},
+   '3,3':{tmpl:'oldman', enemies:[], lockN:true, text:['THE BOW WAITS BELOW','THE EASTERN WING.']},
+   '4,3':{tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang'},
+   '5,3':{tmpl:'stairs', enemies:['keese','keese','wallmaster']},
+   '3,2':{tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true},
+   '3,1':{tmpl:'boss',   enemies:['aquamentus']},
+   '3,0':{tmpl:'plain',  enemies:[], item:'triforce'},
+   'basement':{tmpl:'basement', enemies:[], item:'bow'},
+  }},
+ 2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null,
+  rooms:{
+   '2,5':{tmpl:'plain',  enemies:[]},
+   '1,5':{tmpl:'blocks', enemies:['rope','rope','rope'], drop:'key'},
+   '2,4':{tmpl:'plain',  enemies:['gel','gel','gel','gel'], lockN:true},
+   '1,4':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+   '2,3':{tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang_m', lockN:true},
+   '1,3':{tmpl:'plain',  enemies:['rope','rope','rope','rope'], drop:'bombs'},
+   '2,2':{tmpl:'oldman', enemies:[], lockN:true, text:['THE BEAST BELOW THE MOON','FEARS A MIGHTY BLAST.']},
+   '1,2':{tmpl:'blocks', enemies:['goriya','goriya','rope'], drop:'key'},
+   '2,1':{tmpl:'boss',   enemies:['dodongo']},
+   '2,0':{tmpl:'plain',  enemies:[], item:'triforce'},
+  }},
+ 3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3',
+  rooms:{
+   '3,5':{tmpl:'plain',  enemies:[]},
+   '2,5':{tmpl:'blocks', enemies:['zol','zol','zol','zol'], drop:'key'},
+   '3,4':{tmpl:'plain',  enemies:['keese','keese','keese','keese','keese'], lockN:true},
+   '3,3':{tmpl:'oldman', enemies:[], text:['FOUR HEADS HAS THE FLOWER.','CUT EVERY ONE.']},
+   '2,3':{tmpl:'stairs', enemies:['darknut','darknut']},
+   '1,3':{tmpl:'blocks', enemies:['darknut','darknut','darknut'], drop:'key', lockN:true},
+   '1,2':{tmpl:'plain',  enemies:['gel','gel','bubble'], drop:'bombs'},
+   '4,3':{tmpl:'plain',  enemies:['zol','zol','zol','bubble']},
+   '5,3':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+   '5,4':{tmpl:'plain',  enemies:['zol','zol','bubble']},
+   '3,2':{tmpl:'blocks', enemies:['zol','zol','bubble','bubble'], lockN:true},
+   '3,1':{tmpl:'plain',  enemies:['darknut','darknut'], drop:'key'},
+   '4,1':{tmpl:'boss',   enemies:['manhandla']},
+   '4,0':{tmpl:'plain',  enemies:[], item:'triforce'},
+   'basement':{tmpl:'basement', enemies:[], item:'raft'},
+  }},
+};
+
+let LVL=1, L=LEVELS[1], R=L.rooms;
+function neighbors(key){
+  const [c,r]=key.split(',').map(Number);
+  return { N:c+','+(r-1), S:c+','+(r+1), W:(c-1)+','+r, E:(c+1)+','+r };
+}
+function doorKind(key, side){   // 'wall' | 'open' | 'locked' | 'boss'
+  if (key==='basement') return 'wall';
+  const room=R[key]; if(!room) return 'wall';
+  const nb=neighbors(key)[side]; if(!R[nb]) return 'wall';
+  if ((side==='N'&&room.lockN) || (side==='S'&&R[nb].lockN)) return 'locked';
+  if ((key===L.bossRoom&&side==='N') || (key===L.triforceRoom&&side==='S')) return 'boss';
+  return 'open';
+}
+
+// ---------------- room geometry (same rules as the 2D engine) ----------------
+function buildSolids(key){
+  const room=R[key];
+  const solid=Array.from({length:ROWS},()=>Array(COLS).fill(false));
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)
+    if (x<2||x>=COLS-2||y<2||y>=ROWS-2) solid[y][x]=true;
+  const cut=c=>c.forEach(([x,y])=>solid[y][x]=false);
+  if(doorKind(key,'N')!=='wall') cut([[7,0],[8,0],[7,1],[8,1]]);
+  if(doorKind(key,'S')!=='wall') cut([[7,ROWS-1],[8,ROWS-1],[7,ROWS-2],[8,ROWS-2]]);
+  if(doorKind(key,'W')!=='wall') cut([[0,4],[0,5],[0,6],[1,4],[1,5],[1,6]]);
+  if(doorKind(key,'E')!=='wall') cut([[COLS-1,4],[COLS-1,5],[COLS-1,6],[COLS-2,4],[COLS-2,5],[COLS-2,6]]);
+  if(room.tmpl==='blocks') for(const [x,y] of [[5,4],[5,5],[5,6],[10,4],[10,5],[10,6]]) solid[y][x]=true;
+  if(room.tmpl==='boss')   for(const [x,y] of [[3,3],[3,7],[12,3],[12,7]]) solid[y][x]=true;
+  if(room.tmpl==='stairs') for(const [x,y] of [[4,4],[4,6],[6,4],[6,6]]) solid[y][x]=true;
+  if(room.tmpl==='basement')
+    for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)
+      if (x<3||x>=COLS-3||y<3||y>=ROWS-3) solid[y][x]=true;
+  return solid;
+}
+function rectSolid(x,y,w,h){
+  const x0=Math.floor(x/TILE), x1=Math.floor((x+w-1)/TILE);
+  const y0=Math.floor(y/TILE), y1=Math.floor((y+h-1)/TILE);
+  for(let ty=y0;ty<=y1;ty++)for(let tx=x0;tx<=x1;tx++){
+    if(tx<0||tx>=COLS||ty<0||ty>=ROWS) continue;
+    if(solids[ty][tx]) return true;
+  }
+  return false;
+}
+
+// ---------------- state ----------------
+function mulberry32(a){ return function(){ a|=0; a=(a+0x6D2B79F5)|0;
+  let t=Math.imul(a^(a>>>15),1|a); t=(t+Math.imul(t^(t>>>7),61|t))^t;
+  return ((t^(t>>>14))>>>0)/4294967296; }; }
+function hash(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
+
+let roomKey, solids, enemies=[], items=[], frame=0, fade=0;
+const player={ x:120, y:140, dir:'up', moving:false };
+
+const FLYERS={keese:1,bubble:1};
+function spawnRoom(key, fromSide){
+  roomKey=key; const room=R[key];
+  solids=buildSolids(key);
+  enemies=[]; items=[];
+  const rng=mulberry32(hash(LVL+'|'+key));
+  const openTiles=[];
+  for(let ty=3;ty<=7;ty++)for(let tx=3;tx<=12;tx++) if(!solids[ty][tx]) openTiles.push([tx,ty]);
+  const takeTile=()=>openTiles.length?openTiles.splice(Math.floor(rng()*openTiles.length),1)[0]:[7,5];
+  for(const t of room.enemies||[]){
+    if (t==='aquamentus'){ enemies.push({t,x:11.5*TILE,y:5.5*TILE,vx:0,vy:0,boss:true}); continue; }
+    if (t==='dodongo'||t==='manhandla'){ enemies.push({t,x:8*TILE,y:5.5*TILE,vx:0.15,vy:0,boss:true}); continue; }
+    const [tx,ty]=takeTile();
+    const a=rng()*Math.PI*2, sp=(FLYERS[t]?0.35:0.22);
+    enemies.push({t,x:tx*TILE+8,y:ty*TILE+8,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,ph:rng()*6.28});
+  }
+  if (room.item)  items.push({t:room.item, x:8*TILE, y:room.tmpl==='basement'?5.5*TILE:4.5*TILE, hover:room.item!=='triforce'});
+  if (room.drop)  items.push({t:room.drop==='bombs'?'bombs':room.drop, x:11.5*TILE, y:6.5*TILE, hover:true, ghost:true});
+  // place player
+  if (fromSide==='N') { player.x=7.5*TILE; player.y=2.2*TILE; }
+  else if (fromSide==='S') { player.x=7.5*TILE; player.y=(ROWS-2.6)*TILE; }
+  else if (fromSide==='W') { player.x=2.2*TILE; player.y=5*TILE; }
+  else if (fromSide==='E') { player.x=(COLS-3)*TILE; player.y=5*TILE; }
+  else if (fromSide==='stairs') { player.x=7.5*TILE; player.y=7*TILE; }
+  else { player.x=7.5*TILE; player.y=(ROWS-3)*TILE; }
+  fade=14;
+}
+function setLevel(n){ LVL=n; L=LEVELS[n]; R=L.rooms; spawnRoom(L.entrance,null); }
+
+// ---------------- input ----------------
+const keys={};
+window.addEventListener('keydown',e=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+  keys[e.key.toLowerCase()]=true;
+  if(e.key==='1') setLevel(1);
+  if(e.key==='2') setLevel(2);
+  if(e.key==='3') setLevel(3);
+  if(e.key.toLowerCase()==='m') toggleMusic();
+});
+window.addEventListener('keyup',e=>{ keys[e.key.toLowerCase()]=false; });
+
+// music: reuse the same dungeon recording as the 2D game, if present
+let music=null, musicOn=false;
+function toggleMusic(){
+  if(!music){ music=new Audio('zelda_dungeon.wav'); music.loop=true; music.volume=0.5; }
+  musicOn=!musicOn;
+  if(musicOn) music.play().catch(()=>{ musicOn=false; });
+  else music.pause();
+}
+
+// ---------------- update ----------------
+function update(){
+  frame++; if(fade>0) fade--;
+  const SPD=1.4; let dx=0,dy=0;
+  if(keys['arrowup']||keys['w']) dy-=SPD;
+  if(keys['arrowdown']||keys['s']) dy+=SPD;
+  if(keys['arrowleft']||keys['a']) dx-=SPD;
+  if(keys['arrowright']||keys['d']) dx+=SPD;
+  player.moving = !!(dx||dy);
+  if(dx&&dy){ dx*=0.707; dy*=0.707; }
+  if(dy<0) player.dir='up'; else if(dy>0) player.dir='down';
+  if(dx<0) player.dir='left'; else if(dx>0) player.dir='right';
+  // hitbox: 10 wide, 8 tall at the feet
+  const hb={w:10,h:8,ox:3,oy:6};
+  if(dx&&!rectSolid(player.x+hb.ox+dx,player.y+hb.oy,hb.w,hb.h)) player.x+=dx;
+  if(dy&&!rectSolid(player.x+hb.ox,player.y+hb.oy+dy,hb.w,hb.h)) player.y+=dy;
+
+  // room transitions through door gaps
+  const room=R[roomKey], nb=roomKey==='basement'?null:neighbors(roomKey);
+  if(nb){
+    if(player.y<4 && R[nb.N]) spawnRoom(nb.N,'S');
+    else if(player.y>ROWS*TILE-18 && R[nb.S]) spawnRoom(nb.S,'N');
+    else if(player.x<-2 && R[nb.W]) spawnRoom(nb.W,'E');
+    else if(player.x>COLS*TILE-14 && R[nb.E]) spawnRoom(nb.E,'W');
+  }
+  // stairs down / back up
+  if(room.tmpl==='stairs' && Math.abs(player.x+8-5.5*TILE)<7 && Math.abs(player.y+10-5.5*TILE)<7 && R.basement)
+    spawnRoom('basement','stairs');
+  if(room.tmpl==='basement' && Math.abs(player.x+8-8*TILE)<8 && player.y+10>7.4*TILE)
+    { spawnRoom(L.stairsRoom,null); player.x=5*TILE-8; player.y=5*TILE; }
+
+  // enemies wander
+  for(const e of enemies){
+    if(e.t==='aquamentus') continue;
+    e.x+=e.vx; e.y+=e.vy;
+    const lo=e.boss?3.2*TILE:2.5*TILE, hix=e.boss?(COLS-4.5)*TILE:(COLS-3.5)*TILE, hiy=(ROWS-3.5)*TILE;
+    if(e.x<lo||e.x>hix){ e.vx*=-1; e.x=Math.max(lo,Math.min(hix,e.x)); }
+    if(e.y<lo||e.y>hiy){ e.vy*=-1; e.y=Math.max(lo,Math.min(hiy,e.y)); }
+    if(!e.boss && !FLYERS[e.t] && rectSolid(e.x-6,e.y-6,12,12)){ e.vx*=-1; e.vy*=-1; e.x+=e.vx*2; e.y+=e.vy*2; }
+    if(Math.random()<0.006){ const a=Math.random()*6.28, sp=Math.hypot(e.vx,e.vy)||0.2;
+      e.vx=Math.cos(a)*sp; e.vy=Math.sin(a)*sp; }
+  }
+}
+
+// ---------------- 3D drawing ----------------
+function drawFloorTile(tx,ty,color,groutless){
+  const x0=tx*TILE,x1=x0+TILE, p0=ty*TILE,p1=p0+TILE;
+  quad(P(x0,0,p0),P(x1,0,p0),P(x1,0,p1),P(x0,0,p1), groutless?color:GGROUT);
+  if(!groutless){
+    const i=1.1;
+    quad(P(x0+i,0,p0+i),P(x1-i,0,p0+i),P(x1-i,0,p1-i),P(x0+i,0,p1-i), color);
+  }
+}
+// box in world coords; pyF < pyN (far to near); h0..h1 heights
+function drawBox(x0,x1,pyF,pyN,h0,h1,top,front,side,panel){
+  const cxm=(x0+x1)/2;
+  // visible side face: east face if left of room center, west face if right
+  if(cxm < COLS*TILE/2)
+    quad(P(x1,h1,pyF),P(x1,h1,pyN),P(x1,h0,pyN),P(x1,h0,pyF), side);
+  else
+    quad(P(x0,h1,pyF),P(x0,h1,pyN),P(x0,h0,pyN),P(x0,h0,pyF), side);
+  quad(P(x0,h1,pyF),P(x1,h1,pyF),P(x1,h1,pyN),P(x0,h1,pyN), top);      // top
+  quad(P(x0,h1,pyN),P(x1,h1,pyN),P(x1,h0,pyN),P(x0,h0,pyN), front);    // front
+  if(panel){ // inset panel line on the top face
+    const i=2.6;
+    ctx.strokeStyle=shade(top,0.72); ctx.lineWidth=1; ctx.beginPath();
+    const a=P(x0+i,h1,pyF+i),b=P(x1-i,h1,pyF+i),c=P(x1-i,h1,pyN-i),d=P(x0+i,h1,pyN-i);
+    ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);
+    ctx.closePath(); ctx.stroke();
+  }
+}
+// voxel-extruded sprite standing upright at world (cx, py), feet on the floor
+function voxSprite(name,cx,py,opts){
+  opts=opts||{};
+  const g=SPR[name]; if(!g) return;
+  const s=opts.scale||1, lift=opts.lift||0, flip=opts.flip||false, d=2.2*s;
+  const w=Math.max(...g.map(r=>r.length)), hh=g.length;
+  const at=(i,j)=>{ const jj=flip?w-1-j:j; const row=g[i]||''; return row[jj]&&row[jj]!=='.'?row[jj]:null; };
+  const east = cx < COLS*TILE/2; // which extruded side faces the camera
+  if(opts.alpha) ctx.globalAlpha=opts.alpha;
+  // shadow
+  const sw=w*0.4*s;
+  const c1=P(cx-sw,0,py-3),c2=P(cx+sw,0,py-3),c3=P(cx+sw,0,py+3),c4=P(cx-sw,0,py+3);
+  ctx.fillStyle='rgba(0,20,10,0.35)'; ctx.beginPath();
+  ctx.moveTo(c1[0],c1[1]);ctx.lineTo(c2[0],c2[1]);ctx.lineTo(c3[0],c3[1]);ctx.lineTo(c4[0],c4[1]);
+  ctx.closePath();ctx.fill();
+  for(let i=0;i<hh;i++)for(let j=0;j<w;j++){
+    const ch=at(i,j); if(!ch) continue;
+    const col=PAL[ch]||'#f0f;';
+    const x0=cx+(j-w/2)*s, x1=x0+s;
+    const h1=(hh-i)*s+lift, h0=h1-s;
+    if(east ? at(i,j+1)===null : at(i,j-1)===null){        // exposed side
+      const xs = east?x1:x0;
+      quad(P(xs,h1,py),P(xs,h1,py-d),P(xs,h0,py-d),P(xs,h0,py), shade(col,0.55));
+    }
+    if(at(i-1,j)===null)                                    // exposed top
+      quad(P(x0,h1,py),P(x1,h1,py),P(x1,h1,py-d),P(x0,h1,py-d), shade(col,1.35));
+    quad(P(x0,h1,py),P(x1,h1,py),P(x1,h0,py),P(x0,h0,py), col);   // front
+  }
+  if(opts.alpha) ctx.globalAlpha=1;
+}
+
+const DOOR_TINT={ open:GDARK, locked:'#5a4410', boss:'#4a1410' };
+function doorTintAt(tx,ty){
+  // returns a floor tint if this tile is inside a door gap, else null
+  const room=R[roomKey]; if(roomKey==='basement') return null;
+  if(ty<=1 && (tx===7||tx===8))       return DOOR_TINT[doorKind(roomKey,'N')]||null;
+  if(ty>=ROWS-2 && (tx===7||tx===8))  return DOOR_TINT[doorKind(roomKey,'S')]||null;
+  if(tx<=1 && ty>=4&&ty<=6)           return DOOR_TINT[doorKind(roomKey,'W')]||null;
+  if(tx>=COLS-2 && ty>=4&&ty<=6)      return DOOR_TINT[doorKind(roomKey,'E')]||null;
+  return null;
+}
+
+function render(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,W,H);
+  const room=R[roomKey];
+  const isPerim=(tx,ty)=> tx<2||tx>=COLS-2||ty<2||ty>=ROWS-2;
+  const isBasePerim=(tx,ty)=> room.tmpl==='basement' ? (tx<3||tx>=COLS-3||ty<3||ty>=ROWS-3) : isPerim(tx,ty);
+
+  const entities=[];    // {py, draw()}
+  for(const e of enemies) entities.push(entFor(e));
+  for(const it of items) entities.push(itemEnt(it));
+  entities.push({py:player.y+13, draw(){ drawPlayer(); }});
+  if(room.tmpl==='oldman') entities.push(...oldmanEnts());
+
+  for(let ty=0;ty<ROWS;ty++){
+    // 1) floor of this row
+    for(let tx=0;tx<COLS;tx++){
+      if(solids[ty][tx]) continue;
+      const tint=doorTintAt(tx,ty);
+      drawFloorTile(tx,ty,tint||GTOP,!!tint);
+    }
+    // stairs hole
+    if(room.tmpl==='stairs'&&ty===5){
+      drawFloorTile(5,5,'#02120a',true);
+      ctx.strokeStyle='#0c3a24'; ctx.lineWidth=1;
+      for(let k=1;k<4;k++){ const a=P(5*TILE+k*3,0,5*TILE+16-k*3.5),b=P(6*TILE-k*3,0,5*TILE+16-k*3.5);
+        ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke(); }
+    }
+    if(room.tmpl==='basement'&&ty===7) drawFloorTile(8,7,'#c8f0d8',true); // glowing exit tile
+    // 2) raised cubes of this row, outside-in so inner faces overwrite
+    const cubes=[];
+    for(let tx=0;tx<COLS;tx++){
+      if(!solids[ty][tx]) continue;
+      const perim=isBasePerim(tx,ty);
+      const outer= tx===0||tx===COLS-1||ty===0||ty===ROWS-1;
+      const hgt= perim ? (outer?30:21) : 13;
+      cubes.push({tx, hgt, perim});
+    }
+    cubes.sort((a,b)=>Math.abs(b.tx+0.5-8)-Math.abs(a.tx+0.5-8));
+    for(const c of cubes){
+      const x0=c.tx*TILE,x1=x0+TILE, pF=ty*TILE,pN=pF+TILE;
+      const top = c.perim?GTOP:shade(GTOP,1.08);
+      drawBox(x0,x1,pF,pN,0,c.hgt, top, GFRONT, GSIDE, true);
+    }
+    // 3) door lintels (north doorway arch, like the diorama)
+    if(ty===1 && doorKind(roomKey,'N')!=='wall'){
+      const kind=doorKind(roomKey,'N');
+      // dark doorway backdrop
+      quad(P(7*TILE,21,20),P(9*TILE,21,20),P(9*TILE,0,20),P(7*TILE,0,20),'#000');
+      const fr = kind==='locked' ? '#8a6a1a' : kind==='boss' ? '#7a2020' : GFRONT;
+      drawBox(7*TILE-4, 9*TILE+4, 0, 26, 21, 30, GTOP, fr, GSIDE, false);
+    }
+    // 4) entities standing in this row
+    const rowEnts=entities.filter(e=>Math.floor(e.py/TILE)===ty).sort((a,b)=>a.py-b.py);
+    for(const e of rowEnts) e.draw();
+  }
+
+  // title + labels
+  ctx.textAlign='center'; ctx.fillStyle='#f8f8f8'; ctx.font='bold 16px monospace';
+  ctx.fillText('T H E   F I R S T   L A B Y R I N T H S', W/2, 26);
+  ctx.font='bold 11px monospace'; ctx.fillStyle='#4ec98b';
+  const label = roomKey==='basement' ? 'LEVEL-'+LVL+'  '+L.name+' — BASEMENT'
+                                     : 'LEVEL-'+LVL+'  '+L.name+'   ROOM '+roomKey;
+  ctx.fillText(label, W/2, H-10);
+
+  if(fade>0){ ctx.fillStyle='rgba(0,0,0,'+(fade/14)+')'; ctx.fillRect(0,0,W,H); }
+}
+
+function drawPlayer(){
+  const name = player.dir==='up'?'link_up':player.dir==='down'?'link_down':'link_side';
+  const flip = player.dir==='left';
+  const bob = player.moving ? (Math.floor(frame/8)%2) : 0;
+  voxSprite(name, player.x+8, player.y+13, {flip, lift:bob});
+}
+function entFor(e){
+  const py=e.y+7;
+  return { py, draw(){
+    if(e.t==='keese'){
+      const nm=Math.floor(frame/12)%2?'keese1':'keese0';
+      voxSprite(nm,e.x,py,{lift:7+Math.sin(frame/14+e.ph)*2.5}); return;
+    }
+    if(e.t==='bubble'){ voxSprite('bubble',e.x,py,{lift:5+Math.sin(frame/9+e.ph)*2}); return; }
+    if(e.t==='manhandla'){
+      voxSprite('manbody',e.x,py,{scale:1.1});
+      voxSprite('manhead',e.x-16,py+2,{lift:2}); voxSprite('manhead',e.x+16,py+2,{lift:2});
+      voxSprite('manhead',e.x,py-9,{lift:3});   voxSprite('manhead',e.x,py+9,{lift:1});
+      return;
+    }
+    const flip = e.t==='aquamentus' ? false : (e.vx>0 && (e.t==='dodongo'||e.t==='rope'));
+    voxSprite(e.t, e.x, py, {flip, lift: FLYERS[e.t]?4:0,
+      scale: e.t==='aquamentus'?1.15 : e.t==='dodongo'?1.1 : 1});
+  }};
+}
+function itemEnt(it){
+  const py=it.y+6;
+  return { py, draw(){
+    const lift = it.hover ? 3+Math.sin(frame/16)*1.5 : 0;
+    voxSprite(it.t, it.x, py, {lift, alpha: it.ghost?0.5:1});
+    if(it.t==='triforce' && frame%50<25){
+      const p=P(it.x, 14+lift, py-2);
+      ctx.fillStyle='#fff'; ctx.fillRect(p[0]-1,p[1]-1,2,2);
+    }
+  }};
+}
+function oldmanEnts(){
+  const room=R[roomKey], py=3.6*TILE;
+  const ents=[
+    { py, draw(){ voxSprite('oldman',8*TILE,py); } },
+    { py, draw(){ voxSprite('flame',6*TILE,py,{lift:Math.sin(frame/7)>0?1:0}); } },
+    { py, draw(){ voxSprite('flame',10*TILE,py,{lift:Math.sin(frame/7+2)>0?1:0}); } },
+  ];
+  if(room.text) ents.push({ py:py+1, draw(){
+    ctx.textAlign='center'; ctx.font='bold 9px monospace'; ctx.fillStyle='#f8f8f8';
+    const base=P(8*TILE,30,py);
+    room.text.forEach((ln,i)=>ctx.fillText(ln, base[0], base[1]+i*11));
+  }});
+  return ents;
+}
+
+// ---------------- boot ----------------
+const q=new URLSearchParams(location.search).get('level');
+setLevel(q>='1'&&q<='3'?+q:1);
+(function loop(){ update(); render(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>

@@ -729,7 +729,7 @@ function enterRoom(key, fromSide){
   const isCleared = LS.cleared.has(key);
   if (!(key===L.bossRoom && LS.bossDead)){
     if (!isCleared || !room.drop){ // rooms with drops stay cleared; others respawn
-      for(const t of room.enemies) spawnEnemy(t, key);
+      for(const t of room.enemies||[]) spawnEnemy(t, key);
     }
   }
   // floor items
@@ -775,6 +775,11 @@ function spawnEnemy(t, key){
       }
       return;
     }
+    default: {
+      const def=ENEMY_DEFS[t];
+      if (def){ if(def.hp) e.hp=def.hp; if(def.init) def.init(e, GameAPI); }
+      break;
+    }
   }
   enemies.push(e);
 }
@@ -802,10 +807,16 @@ function hurtPlayer(dmg, srcx){
   if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dead'; Music.stop(); sfx.die(); }
 }
 const BOSS_TYPES=['aquamentus','dodongo','manhead'];
+const ENEMY_DEFS={}, ITEM_DEFS={};   // filled by levels/levelN.js plugins
+function isBossType(t){ return BOSS_TYPES.includes(t) || !!(ENEMY_DEFS[t]&&ENEMY_DEFS[t].boss); }
 function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
   if (e.inv>0) return false;
   if (e.type==='bubble') return false;                       // untouchable
-  if (BOSS_TYPES.includes(e.type) && src==='boomer') return false;
+  if (isBossType(e.type) && src==='boomer') return false;
+  const edef=ENEMY_DEFS[e.type];
+  if (edef && edef.onHurt && edef.onHurt(e, dmg, src, GameAPI)===false){
+    e.inv=12; sfx.hit(); return false;
+  }
   if (e.type==='dodongo' && src!=='bomb'){ e.inv=12; sfx.hit(); return false; } // armored hide
   if (e.type==='darknut' && (src==='sword'||src==='beam')){
     const opp={up:'down',down:'up',left:'right',right:'left'};
@@ -822,9 +833,11 @@ function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
                       t:0, inv:20, stun:0, vx:0, vy:0, hop:0});
       }
     }
+    if (edef && edef.onDeath) edef.onDeath(e, GameAPI);
     onEnemiesMaybeCleared();
     const bossDown = e.type==='aquamentus' || e.type==='dodongo' ||
-      (e.type==='manhead' && !enemies.some(x=>x.type==='manhead'));
+      (e.type==='manhead' && !enemies.some(x=>x.type==='manhead')) ||
+      (edef && edef.boss && !enemies.some(x=>isBossType(x.type)));
     if (bossDown){
       LS.bossDead=true; sfx.item();
       floorItems.push({type:'heartcontainer', x:7.5*TILE, y:5*TILE});
@@ -835,7 +848,8 @@ function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
   return true;
 }
 function onEnemiesMaybeCleared(){
-  if (enemies.some(e=>e.type!=='bubble')) return; // bubbles never die and don't hold doors
+  // bubbles (and plugin 'undying' types) never die and don't hold doors
+  if (enemies.some(e=>e.type!=='bubble' && !(ENEMY_DEFS[e.type]&&ENEMY_DEFS[e.type].undying))) return;
   const key=state.room, room=R[key];
   if (room.drop==='bombs'){ // bombs are farmable so Dodongo can never soft-lock
     if (!floorItems.some(i=>i.type==='bombs')) placeItem('bombs', key);
@@ -863,8 +877,17 @@ function pickup(it){
     case 'heart': player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart(); break;
     case 'triforce':
       Music.stop(); sfx.win(); player.hp=player.maxhp;
-      state.mode = (LVL<3) ? 'levelclear' : 'win';
+      state.mode = (LVL<maxLvl()) ? 'levelclear' : 'win';
       return;
+    default: {
+      const def=ITEM_DEFS[it.type];
+      if (def){
+        if (def.onPickup) def.onPickup(GameAPI);
+        sfx.item(); LS.taken.add(key);
+        toast(def.toast || ('YOU GOT THE '+it.type.toUpperCase()));
+      }
+      break;
+    }
   }
   floorItems.splice(floorItems.indexOf(it),1);
 }
@@ -877,7 +900,8 @@ function startGame(){
   if (state.mode==='title'){ // full reset
     player.hp=6; player.maxhp=6; player.keys=0; player.bombs=0;
     player.hasBoomerang=player.magBoomer=player.hasBow=player.hasRaft=false;
-    for(const n of [1,2,3]) state.lvls[n]=freshLvl();
+    player.magicKey=false;
+    for(const n of Object.keys(LEVELS)) state.lvls[n]=freshLvl();
     setLevel(1);
   } else {
     player.hp=Math.min(6, player.maxhp); // revive at current level's entrance
@@ -895,8 +919,8 @@ function nextLevel(){
 }
 
 function tryUnlock(){
-  // if pushing into a locked door with a key, open it
-  if (player.keys<=0) return;
+  // if pushing into a locked door with a key (or the magical key), open it
+  if (player.keys<=0 && !player.magicKey) return;
   for(const d of doorRects(state.room)){
     if (d.st!=='locked') continue;
     const probe={x:player.x+2-2, y:player.y+2-2, w:16, h:16};
@@ -905,7 +929,8 @@ function tryUnlock(){
       // must be moving toward it
       const toward = (d.side==='N'&&dy<0)||(d.side==='S'&&dy>0)||(d.side==='W'&&dx<0)||(d.side==='E'&&dx>0);
       if (toward){
-        player.keys--; LS.opened.add(lockId(state.room,d.side));
+        if (!player.magicKey) player.keys--;
+        LS.opened.add(lockId(state.room,d.side));
         sfx.unlock(); solids=buildSolids(state.room);
       }
     }
@@ -1163,6 +1188,11 @@ function updateEnemies(){
         }
         break;
       }
+      default: {
+        const def=ENEMY_DEFS[e.type];
+        if (def && def.update) def.update(e, GameAPI);
+        break;
+      }
     }
     // contact damage
     if (e.type==='bubble'){
@@ -1171,7 +1201,8 @@ function updateEnemies(){
         toast('YOUR SWORD ARM IS NUMB!');
       }
     } else if (e.type!=='wallmaster' && overlap(pbox,{x:e.x,y:e.y,w:e.w,h:e.h})){
-      const dmg = ['goriya','aquamentus','darknut','dodongo','manhead'].includes(e.type) ? 2 : 1;
+      const dmg = ['goriya','aquamentus','darknut','dodongo','manhead'].includes(e.type) ? 2
+                : (ENEMY_DEFS[e.type] && ENEMY_DEFS[e.type].contactDmg) || 1;
       hurtPlayer(dmg, e.x+e.w/2);
     }
   }
@@ -1217,7 +1248,7 @@ function updateProjectiles(){
       for(const e of [...enemies]){
         if (overlap({x:b.x,y:b.y,w:8,h:8},{x:e.x,y:e.y,w:e.w,h:e.h})){
           if (e.type==='keese'||e.type==='gel') hurtEnemy(e,1,'boomer');
-          else if (!BOSS_TYPES.includes(e.type) && e.type!=='bubble'){ e.stun=90; sfx.hit(); }
+          else if (!isBossType(e.type) && e.type!=='bubble'){ e.stun=90; sfx.hit(); }
           b.phase='back';
         }
       }
@@ -1375,6 +1406,12 @@ function drawEnemy(e){
       drawSpriteAt('manhead', e.x, e.y);
       break;
     }
+    default: {
+      const def=ENEMY_DEFS[e.type];
+      if (def && def.draw) def.draw(e, GameAPI);
+      else drawSpriteAt((def && def.sprite) || e.type, e.x, e.y, e.dir==='left');
+      break;
+    }
   }
 }
 function drawItem(it){
@@ -1388,7 +1425,8 @@ function drawItem(it){
   else if (it.type==='heartcontainer') drawSpriteAt('heartbig', it.x, it.y+bob);
   else {
     const alias={bombs:'bomb', magboomerang:'boomerang_m'};
-    drawSpriteAt(alias[it.type]||it.type, it.x, it.y);
+    const def=ITEM_DEFS[it.type];
+    drawSpriteAt((def && def.sprite) || alias[it.type] || it.type, it.x, it.y);
   }
 }
 function drawProjectile(p){
@@ -1402,6 +1440,9 @@ function drawProjectile(p){
   } else if (p.type==='eboomer'){
     ctx.save(); ctx.translate(p.x, y); ctx.rotate(p.t*0.4);
     ctx.drawImage(sprite('boomerang'), -8, -8); ctx.restore();
+  } else { // plugin projectile: white spark
+    ctx.fillStyle=(state.frame>>2)%2?'#fff':'#a0c0ff';
+    ctx.fillRect(p.x-1, y-1, 3, 3);
   }
 }
 function drawOldManRoom(){
@@ -1495,9 +1536,9 @@ function drawTitle(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   ctx.drawImage(sprite('triforce'), 120, 40);
   ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('THE FIRST LABYRINTHS', 128, 90);
+  ctx.fillText('THE NINE LABYRINTHS', 128, 90);
   ctx.fillStyle='#3868f8';
-  ctx.fillText('EAGLE - MOON - MANJI', 128, 108);
+  ctx.fillText('LEVELS 1-'+maxLvl(), 128, 108);
   ctx.fillStyle='#888'; ctx.font='8px monospace';
   ctx.fillText('A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 128);
   ctx.drawImage(sprite('link_down'), 120, 140);
@@ -1539,9 +1580,9 @@ function drawWin(){
     ctx.fillRect((t*3+i*47)%256, (i*23+t)%232, 2, 2);
   }
   ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('YOU GOT THE TRIFORCE FRAGMENTS!', 128, 130);
+  ctx.fillText('THE TRIFORCE IS WHOLE AGAIN!', 128, 130);
   ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
-  ctx.fillText('ALL THREE LABYRINTHS ARE CONQUERED.', 128, 150);
+  ctx.fillText('EVERY LABYRINTH IS CONQUERED.', 128, 150);
   ctx.fillText('PRESS ENTER FOR TITLE', 128, 170);
   ctx.drawImage(sprite('link_down'), 120, 185);
   ctx.textAlign='left';
@@ -1611,9 +1652,33 @@ function frame(){
   if (state.mode==='dead') drawDead();
   requestAnimationFrame(frame);
 }
+// ---------------- plugin API for additional labyrinths ----------------
+// Level files (levels/levelN.js) register everything through this object.
+function maxLvl(){ return Math.max(...Object.keys(LEVELS).map(Number)); }
+const GameAPI = {
+  TILE, COLS, ROWS, DIRV, PAL, randDir, rectSolid, overlap, sfx, beep, toast,
+  drawSpriteAt, sprite, hurtPlayer, hurtEnemy, placeItem, ctx, PLAY_Y,
+  get player(){return player}, get enemies(){return enemies},
+  get projectiles(){return projectiles}, get floorItems(){return floorItems},
+  get state(){return state}, get LS(){return LS}, get LVL(){return LVL},
+  get keys(){return keys},
+  fireball(x,y,vx,vy){ projectiles.push({who:'enemy',type:'fireball',x,y,vx,vy,w:6,h:6}); },
+  registerLevel(n,def){ LEVELS[n]=def; state.lvls[n]=freshLvl(); },
+  registerSprites(o){ Object.assign(SPR,o); },
+  registerEnemy(t,def){ ENEMY_DEFS[t]=def; },
+  registerItem(t,def){ ITEM_DEFS[t]=def; },
+};
+window.GameAPI = GameAPI;
+
 Music.initTrack();
 enterRoom(ENTRANCE);
 requestAnimationFrame(frame);
 </script>
+<script src="levels/level4.js"></script>
+<script src="levels/level5.js"></script>
+<script src="levels/level6.js"></script>
+<script src="levels/level7.js"></script>
+<script src="levels/level8.js"></script>
+<script src="levels/level9.js"></script>
 </body>
 </html>
