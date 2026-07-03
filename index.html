@@ -13,7 +13,7 @@
 <body>
 <canvas id="game" width="256" height="232"></canvas>
 <div id="note">
-  Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; X: boomerang &nbsp; M: music on/off &nbsp; Enter: start<br>
+  Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; X: boomerang &nbsp; C: bomb &nbsp; M: music on/off &nbsp; Enter: start<br>
   Original fan homage inspired by the classic first labyrinth. All pixel art drawn from scratch.
 </div>
 <script>
@@ -270,7 +270,105 @@ triforce:[
 ".yyyyyyyyyyyyyy.",
 "yyyyyyyyyyyyyyyy",
 ],
+rope:[
+"................",
+"................",
+"....oooo........",
+"...okoooo.......",
+"...oooooo.......",
+"...ooo..oooooo..",
+"....oooooooooo..",
+".........oo.oo..",
+],
+zol:[
+"................",
+".....dddddd.....",
+"....dddddddd....",
+"...dddddddddd...",
+"...ddkddddkdd...",
+"...dddddddddd...",
+"...dddddddddd...",
+"....dd.dd.dd....",
+],
+darknut:[
+".....rrrrrr.....",
+"....rrrrrrrr....",
+"....rkkrrkkr....",
+"....rrrrrrrr....",
+"..wwrrrrrrrrrr..",
+".wwwwrrrrrrrr...",
+".wwww.rrrrrr....",
+".wwww.rrrrrr....",
+".www..rrrrrr....",
+"......rr..rr....",
+".....rrr..rrr...",
+],
+bubble:[
+".....w..w.......",
+"...w.kkkk.w.....",
+"....kkwwkk......",
+"..w.kwkkwk.w....",
+"....kkkkkk......",
+"...w.kkkk.w.....",
+".....w..w.......",
+],
+bomb:[
+".......k........",
+"......k.........",
+".....bbbb.......",
+"....bbbbbb......",
+"....bwbbbb......",
+"....bbbbbb......",
+".....bbbb.......",
+],
+raft:[
+"................",
+"...hhhhhhhhhh...",
+"...h.h.h.h.h....",
+"...hhhhhhhhhh...",
+"...h.h.h.h.h....",
+"...hhhhhhhhhh...",
+],
+boomerang_m:[
+"....bb..........",
+"....bbb.........",
+".....bbb........",
+"......bbb.......",
+".......bbb......",
+"........bbb.....",
+".........bb.....",
+],
+manhead:[
+".....rrrrrr.....",
+"....rrrrrrrr....",
+"...rrwrrrrwrr...",
+"...rrrrrrrrrr...",
+"...rrwrwwrwrr...",
+"....rrrrrrrr....",
+".....rrrrrr.....",
+"......dddd......",
+],
+manbody:[
+"......dddd......",
+"....dddddddd....",
+"...dddddddddd...",
+"...dddddddddd...",
+"....dddddddd....",
+"......dddd......",
+],
 };
+// Dodongo: 24-wide armored beast facing left
+SPR.dodongo=[
+"........dddddddddd......",
+".....dddddddddddddd.....",
+"...dddkddddddddddddd....",
+"..ydddddddddddddddddd...",
+".yydddddddddddddddddd...",
+"..ydddddddddddddddddd...",
+"...ddddddddddddddddddd..",
+"....ddd..dddd..ddd..dd..",
+"....dd...dd....dd...dd..",
+];
 // Aquamentus: 32-wide dragon facing left (drawn double size cells of 1px at 32x28)
 SPR.aquamentus=[
 "..............dddd..yy..........",
@@ -422,33 +520,67 @@ const sfx = {
   stairs(){ [600,500,400,300].forEach((f,i)=>setTimeout(()=>beep(f,0.1,'triangle',0.1),i*80)); },
 };
 
-// ---------------- dungeon layout (approximation of the eagle) ----------------
-// key "col,row" on a 6x6 grid; entrance at bottom of the body, wide wings, head at top
-const R = {
- '3,5':{name:'entrance', tmpl:'plain', enemies:[]},
- '2,5':{name:'westfoot', tmpl:'blocks', enemies:['keese','keese','keese'], drop:'key'},
- '4,5':{name:'eastfoot', tmpl:'blocks', enemies:['gel','gel','gel','gel','gel'], drop:'key'},
- '3,4':{name:'tail',     tmpl:'plain',  enemies:['gel','gel','gel'], lockN:true},
- '2,4':{name:'maproom',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos'], item:'map'},
- '0,3':{name:'westtip',  tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
- '1,3':{name:'westwing', tmpl:'plain',  enemies:['stalfos','stalfos'], item:'compass'},
- '2,3':{name:'westmid',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos']},
- '3,3':{name:'crossing', tmpl:'oldman', enemies:[], lockN:true},
- '4,3':{name:'eastmid',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang'},
- '5,3':{name:'easttip',  tmpl:'stairs', enemies:['keese','keese','wallmaster']},
- '3,2':{name:'grabber',  tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true},
- '3,1':{name:'boss',     tmpl:'boss',   enemies:['aquamentus']},
- '3,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
- 'basement':{name:'basement', tmpl:'basement', enemies:[], item:'bow'},
+// ---------------- dungeon layouts (approximations of the classic shapes) ----------------
+// rooms keyed "col,row" on a 6x6 grid
+const LEVELS = {
+ 1: { name:'EAGLE', entrance:'3,5', bossRoom:'3,1', triforceRoom:'3,0', stairsRoom:'5,3',
+  rooms:{
+   '3,5':{name:'entrance', tmpl:'plain', enemies:[]},
+   '2,5':{name:'westfoot', tmpl:'blocks', enemies:['keese','keese','keese'], drop:'key'},
+   '4,5':{name:'eastfoot', tmpl:'blocks', enemies:['gel','gel','gel','gel','gel'], drop:'key'},
+   '3,4':{name:'tail',     tmpl:'plain',  enemies:['gel','gel','gel'], lockN:true},
+   '2,4':{name:'maproom',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos'], item:'map'},
+   '0,3':{name:'westtip',  tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+   '1,3':{name:'westwing', tmpl:'plain',  enemies:['stalfos','stalfos'], item:'compass'},
+   '2,3':{name:'westmid',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos']},
+   '3,3':{name:'crossing', tmpl:'oldman', enemies:[], lockN:true, text:['THE BOW WAITS BELOW','THE EASTERN WING.']},
+   '4,3':{name:'eastmid',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang'},
+   '5,3':{name:'easttip',  tmpl:'stairs', enemies:['keese','keese','wallmaster']},
+   '3,2':{name:'grabber',  tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true},
+   '3,1':{name:'boss',     tmpl:'boss',   enemies:['aquamentus']},
+   '3,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
+   'basement':{name:'basement', tmpl:'basement', enemies:[], item:'bow'},
+  }},
+ 2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null,
+  rooms:{
+   '2,5':{name:'entrance', tmpl:'plain',  enemies:[]},
+   '1,5':{name:'horn-s',   tmpl:'blocks', enemies:['rope','rope','rope'], drop:'key'},
+   '2,4':{name:'spine-s',  tmpl:'plain',  enemies:['gel','gel','gel','gel'], lockN:true},
+   '1,4':{name:'arc-s',    tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+   '2,3':{name:'spine-m',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'magboomerang', lockN:true},
+   '1,3':{name:'arc-m',    tmpl:'plain',  enemies:['rope','rope','rope','rope'], drop:'bombs'},
+   '2,2':{name:'sage',     tmpl:'oldman', enemies:[], lockN:true, text:['THE BEAST BELOW THE MOON','FEARS A MIGHTY BLAST.']},
+   '1,2':{name:'arc-n',    tmpl:'blocks', enemies:['goriya','goriya','rope'], drop:'key'},
+   '2,1':{name:'boss',     tmpl:'boss',   enemies:['dodongo']},
+   '2,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
+  }},
+ 3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3',
+  rooms:{
+   '3,5':{name:'entrance', tmpl:'plain',  enemies:[]},
+   '2,5':{name:'hook-s',   tmpl:'blocks', enemies:['zol','zol','zol','zol'], drop:'key'},
+   '3,4':{name:'arm-s',    tmpl:'plain',  enemies:['keese','keese','keese','keese','keese'], lockN:true},
+   '3,3':{name:'center',   tmpl:'oldman', enemies:[], text:['FOUR HEADS HAS THE FLOWER.','CUT EVERY ONE.']},
+   '2,3':{name:'arm-w',    tmpl:'stairs', enemies:['darknut','darknut']},
+   '1,3':{name:'arm-w2',   tmpl:'blocks', enemies:['darknut','darknut','darknut'], drop:'key', lockN:true},
+   '1,2':{name:'hook-w',   tmpl:'plain',  enemies:['gel','gel','bubble'], drop:'bombs'},
+   '4,3':{name:'arm-e',    tmpl:'plain',  enemies:['zol','zol','zol','bubble']},
+   '5,3':{name:'arm-e2',   tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+   '5,4':{name:'hook-e',   tmpl:'plain',  enemies:['zol','zol','bubble']},
+   '3,2':{name:'arm-n',    tmpl:'blocks', enemies:['zol','zol','bubble','bubble'], lockN:true},
+   '3,1':{name:'arm-n2',   tmpl:'plain',  enemies:['darknut','darknut'], drop:'key'},
+   '4,1':{name:'boss',     tmpl:'boss',   enemies:['manhandla']},
+   '4,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
+   'basement':{name:'basement', tmpl:'basement', enemies:[], item:'raft'},
+  }},
 };
-const ENTRANCE='3,5';
+let LVL=1, L=LEVELS[1], R=L.rooms, ENTRANCE=L.entrance, LS=null;
+function setLevel(n){ LVL=n; L=LEVELS[n]; R=L.rooms; ENTRANCE=L.entrance; LS=state.lvls[n]; }
 function roomAt(c,r){ return R[c+','+r]; }
 function neighbors(key){
   const [c,r]=key.split(',').map(Number);
   return { N:c+','+(r-1), S:c+','+(r+1), W:(c-1)+','+r, E:(c+1)+','+r };
 }
 // door state per room+side: 'wall' | 'open' | 'locked' | 'shut'(boss)
-const openedDoors = new Set();   // "roomKey|side" that have been unlocked
 function doorState(key, side){
   if (key==='basement') return 'wall';
   const room = R[key]; if(!room) return 'wall';
@@ -458,10 +590,10 @@ function doorState(key, side){
   let locked=false;
   if (side==='N' && room.lockN) locked=true;
   if (side==='S' && R[nb] && R[nb].lockN) locked=true;
-  if (locked && !openedDoors.has(lockId(key,side))) return 'locked';
+  if (locked && !LS.opened.has(lockId(key,side))) return 'locked';
   // boss room north door shut until boss dead
-  if ((key==='3,1'&&side==='N') || (key==='3,0'&&side==='S')){
-    if (!state.bossDead) return 'shut';
+  if ((key===L.bossRoom&&side==='N') || (key===L.triforceRoom&&side==='S')){
+    if (!LS.bossDead) return 'shut';
   }
   return 'open';
 }
@@ -472,22 +604,22 @@ function lockId(key, side){
 }
 
 // ---------------- game state ----------------
+function freshLvl(){ return { visited:new Set(), cleared:new Set(), taken:new Set(),
+  opened:new Set(), bossDead:false, hasMap:false, hasCompass:false }; }
 const state = {
-  mode:'title',                 // title | play | scroll | stairs | dead | win
+  mode:'title',                 // title | play | scroll | dead | levelclear | win
   room: ENTRANCE,
-  visited: new Set([ENTRANCE]),
-  cleared: new Set(),           // rooms whose enemies were wiped (drops given)
-  taken: new Set(),             // room keys whose floor item was picked up
-  bossDead:false,
+  lvls:{1:freshLvl(),2:freshLvl(),3:freshLvl()},
   frame:0, msg:null, msgTimer:0,
 };
+setLevel(1);
 const player = {
   x: 7.5*TILE, y: 8*TILE, dir:'up',
   hp:6, maxhp:6,                // half-hearts
-  keys:0, hasMap:false, hasCompass:false, hasBoomerang:false, hasBow:false,
-  atk:0, inv:0, dead:false, stairCool:0,
+  keys:0, bombs:0, hasBoomerang:false, magBoomer:false, hasBow:false, hasRaft:false,
+  atk:0, inv:0, dead:false, stairCool:0, swordDisabled:0,
 };
-let enemies=[], projectiles=[], floorItems=[], effects=[];
+let enemies=[], projectiles=[], floorItems=[], effects=[], bombObjs=[];
 let boomerangObj=null;
 let scroll=null; // {dir, t, from, to}
 
@@ -507,6 +639,7 @@ window.addEventListener('keydown', e=>{
   }
   if (e.key==='Enter'){
     if (state.mode==='title'||state.mode==='dead') startGame();
+    else if (state.mode==='levelclear') nextLevel();
     else if (state.mode==='win') { state.mode='title'; }
   }
 });
@@ -588,25 +721,25 @@ function overlap(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a
 // ---------------- room population ----------------
 function enterRoom(key, fromSide){
   state.room = key;
-  state.visited.add(key);
+  LS.visited.add(key);
   solids = buildSolids(key);
-  enemies=[]; projectiles=[]; floorItems=[]; effects=[]; boomerangObj=null;
+  enemies=[]; projectiles=[]; floorItems=[]; effects=[]; bombObjs=[]; boomerangObj=null;
   const room = R[key];
   // enemies (respawn unless cleared-with-drop room already cleared, boss stays dead)
-  const isCleared = state.cleared.has(key);
-  if (!(key==='3,1' && state.bossDead)){
+  const isCleared = LS.cleared.has(key);
+  if (!(key===L.bossRoom && LS.bossDead)){
     if (!isCleared || !room.drop){ // rooms with drops stay cleared; others respawn
       for(const t of room.enemies) spawnEnemy(t, key);
     }
   }
   // floor items
-  if (room.item && !state.taken.has(key)){
+  if (room.item && !LS.taken.has(key)){
     placeItem(room.item, key);
   }
-  if (room.drop && state.cleared.has(key) && !state.taken.has(key)){
+  if (room.drop && LS.cleared.has(key) && !LS.taken.has(key)){
     placeItem(room.drop, key); // dropped earlier but not picked up
   }
-  if (key==='3,1' && state.bossDead && !state.taken.has('heart')){
+  if (key===L.bossRoom && LS.bossDead && !LS.taken.has('heart')){
     floorItems.push({type:'heartcontainer', x:7.5*TILE, y:5*TILE});
   }
 }
@@ -628,6 +761,20 @@ function spawnEnemy(t, key){
     case 'goriya': e.hp=3; e.cool=60+Math.random()*90; break;
     case 'wallmaster': e.hp=2; e.phase='hide'; e.t=60+Math.random()*120; break;
     case 'aquamentus': e.hp=8; e.x=2.5*TILE; e.y=3.2*TILE; e.w=32; e.h=28; e.cool=90; e.baseX=e.x; break;
+    case 'rope': e.hp=1; e.charge=false; break;
+    case 'zol': e.hp=1; e.hop=0; break;
+    case 'darknut': e.hp=3; break;
+    case 'bubble': e.hp=1; e.vx=Math.random()<0.5?-1.3:1.3; e.vy=Math.random()<0.5?-1.1:1.1; break;
+    case 'dodongo': e.hp=8; e.x=6*TILE; e.y=4.5*TILE; e.w=24; e.h=14; e.dir='left'; break;
+    case 'manhandla': {
+      // four killable heads sharing one drifting body
+      const grp={t:0, cx:7.5*TILE, cy:4.5*TILE, _f:-1};
+      for(const [dx,dy] of [[0,-22],[0,22],[-22,0],[22,0]]){
+        enemies.push({type:'manhead', grp, dx, dy, x:grp.cx+dx, y:grp.cy+dy, w:14, h:14,
+                      hp:2, inv:0, stun:0, t:0, dir:'down', cool:80+Math.random()*120});
+      }
+      return;
+    }
   }
   enemies.push(e);
 }
@@ -654,17 +801,32 @@ function hurtPlayer(dmg, srcx){
   if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
   if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dead'; Music.stop(); sfx.die(); }
 }
-function hurtEnemy(e, dmg, fromBoomer){
+const BOSS_TYPES=['aquamentus','dodongo','manhead'];
+function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
   if (e.inv>0) return false;
-  if (e.type==='aquamentus' && fromBoomer) return false;
+  if (e.type==='bubble') return false;                       // untouchable
+  if (BOSS_TYPES.includes(e.type) && src==='boomer') return false;
+  if (e.type==='dodongo' && src!=='bomb'){ e.inv=12; sfx.hit(); return false; } // armored hide
+  if (e.type==='darknut' && (src==='sword'||src==='beam')){
+    const opp={up:'down',down:'up',left:'right',right:'left'};
+    if (e.dir===opp[player.dir]){ e.inv=12; sfx.hit(); return false; } // shield blocks frontal hits
+  }
   e.hp-=dmg; e.inv=20; sfx.hit();
   if (e.hp<=0){
     effects.push({type:'poof', x:e.x, y:e.y, t:16});
     enemies.splice(enemies.indexOf(e),1);
     sfx.enemyDie();
+    if (e.type==='zol'){ // splits into two gels
+      for(const off of [-6,6]){
+        enemies.push({type:'gel', x:e.x+off, y:e.y, w:14, h:14, hp:1, dir:randDir(),
+                      t:0, inv:20, stun:0, vx:0, vy:0, hop:0});
+      }
+    }
     onEnemiesMaybeCleared();
-    if (e.type==='aquamentus'){
-      state.bossDead=true; sfx.item();
+    const bossDown = e.type==='aquamentus' || e.type==='dodongo' ||
+      (e.type==='manhead' && !enemies.some(x=>x.type==='manhead'));
+    if (bossDown){
+      LS.bossDead=true; sfx.item();
       floorItems.push({type:'heartcontainer', x:7.5*TILE, y:5*TILE});
       solids = buildSolids(state.room);
       toast('THE BEAST IS SLAIN!');
@@ -673,11 +835,15 @@ function hurtEnemy(e, dmg, fromBoomer){
   return true;
 }
 function onEnemiesMaybeCleared(){
-  if (enemies.length) return;
+  if (enemies.some(e=>e.type!=='bubble')) return; // bubbles never die and don't hold doors
   const key=state.room, room=R[key];
-  if (!state.cleared.has(key)){
-    state.cleared.add(key);
-    if (room.drop && !state.taken.has(key)) placeItem(room.drop, key);
+  if (room.drop==='bombs'){ // bombs are farmable so Dodongo can never soft-lock
+    if (!floorItems.some(i=>i.type==='bombs')) placeItem('bombs', key);
+    return;
+  }
+  if (!LS.cleared.has(key)){
+    LS.cleared.add(key);
+    if (room.drop && !LS.taken.has(key)) placeItem(room.drop, key);
   }
 }
 
@@ -685,15 +851,20 @@ function onEnemiesMaybeCleared(){
 function pickup(it){
   const key=state.room;
   switch(it.type){
-    case 'key': player.keys++; sfx.key(); state.taken.add(key); toast('YOU GOT A KEY'); break;
-    case 'map': player.hasMap=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE MAP'); break;
-    case 'compass': player.hasCompass=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE COMPASS'); break;
-    case 'boomerang': player.hasBoomerang=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE BOOMERANG'); break;
-    case 'bow': player.hasBow=true; sfx.item(); state.taken.add(key); toast('YOU GOT THE BOW'); break;
-    case 'heartcontainer': player.maxhp+=2; player.hp=player.maxhp; sfx.heart(); state.taken.add('heart'); toast('YOUR LIFE GROWS!'); break;
+    case 'key': player.keys++; sfx.key(); LS.taken.add(key); toast('YOU GOT A KEY'); break;
+    case 'map': LS.hasMap=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE MAP'); break;
+    case 'compass': LS.hasCompass=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE COMPASS'); break;
+    case 'boomerang': player.hasBoomerang=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE BOOMERANG'); break;
+    case 'bow': player.hasBow=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE BOW'); break;
+    case 'bombs': player.bombs+=4; sfx.item(); toast('YOU GOT BOMBS (PRESS C)'); break;
+    case 'magboomerang': player.hasBoomerang=true; player.magBoomer=true; sfx.item(); LS.taken.add(key); toast('THE MAGICAL BOOMERANG!'); break;
+    case 'raft': player.hasRaft=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE RAFT'); break;
+    case 'heartcontainer': player.maxhp+=2; player.hp=player.maxhp; sfx.heart(); LS.taken.add('heart'); toast('YOUR LIFE GROWS!'); break;
     case 'heart': player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart(); break;
     case 'triforce':
-      Music.stop(); sfx.win(); state.mode='win'; return;
+      Music.stop(); sfx.win(); player.hp=player.maxhp;
+      state.mode = (LVL<3) ? 'levelclear' : 'win';
+      return;
   }
   floorItems.splice(floorItems.indexOf(it),1);
 }
@@ -702,13 +873,22 @@ function toast(m){ state.msg=m; state.msgTimer=120; }
 // ---------------- update ----------------
 function startGame(){
   player.x=7.5*TILE; player.y=8*TILE; player.dir='up';
-  player.hp=player.dead? 6 : player.hp; player.dead=false;
+  player.dead=false;
   if (state.mode==='title'){ // full reset
-    player.hp=6; player.maxhp=6; player.keys=0;
-    player.hasMap=player.hasCompass=player.hasBoomerang=player.hasBow=false;
-    state.visited=new Set([ENTRANCE]); state.cleared=new Set(); state.taken=new Set();
-    state.bossDead=false; openedDoors.clear();
-  } else { player.hp=6; }
+    player.hp=6; player.maxhp=6; player.keys=0; player.bombs=0;
+    player.hasBoomerang=player.magBoomer=player.hasBow=player.hasRaft=false;
+    for(const n of [1,2,3]) state.lvls[n]=freshLvl();
+    setLevel(1);
+  } else {
+    player.hp=Math.min(6, player.maxhp); // revive at current level's entrance
+  }
+  state.mode='play';
+  enterRoom(ENTRANCE);
+  Music.start();
+}
+function nextLevel(){
+  setLevel(LVL+1);
+  player.x=7.5*TILE; player.y=8*TILE; player.dir='up';
   state.mode='play';
   enterRoom(ENTRANCE);
   Music.start();
@@ -725,7 +905,7 @@ function tryUnlock(){
       // must be moving toward it
       const toward = (d.side==='N'&&dy<0)||(d.side==='S'&&dy>0)||(d.side==='W'&&dx<0)||(d.side==='E'&&dx>0);
       if (toward){
-        player.keys--; openedDoors.add(lockId(state.room,d.side));
+        player.keys--; LS.opened.add(lockId(state.room,d.side));
         sfx.unlock(); solids=buildSolids(state.room);
       }
     }
@@ -734,9 +914,10 @@ function tryUnlock(){
 
 function updatePlayer(){
   if (player.inv>0) player.inv--;
+  if (player.swordDisabled>0) player.swordDisabled--;
   // attack
   if (player.atk>0){ player.atk--; }
-  else if (held.attack() && !player._atkHeld){
+  else if (held.attack() && !player._atkHeld && player.swordDisabled<=0){
     player.atk=14; player._swungHit=new Set(); sfx.sword();
     // sword beam at full health
     if (player.hp===player.maxhp){
@@ -749,10 +930,18 @@ function updatePlayer(){
   // boomerang
   if (player.hasBoomerang && held.boomer() && !boomerangObj && !player._bHeld){
     const [dx,dy]=DIRV[player.dir];
-    boomerangObj={x:player.x+6,y:player.y+6,vx:dx*3,vy:dy*3,phase:'out',t:0,spin:0};
+    const sp = player.magBoomer? 4 : 3;
+    boomerangObj={x:player.x+6,y:player.y+6,vx:dx*sp,vy:dy*sp,phase:'out',t:0,spin:0};
     sfx.boom();
   }
   player._bHeld=held.boomer();
+  // bombs
+  if (player.bombs>0 && keys['c'] && !player._cHeld){
+    const [dx,dy]=DIRV[player.dir];
+    bombObjs.push({x:player.x+8+dx*18, y:player.y+8+dy*18, fuse:55});
+    player.bombs--; beep(220,0.06,'square',0.08);
+  }
+  player._cHeld=!!keys['c'];
 
   // movement (not while stabbing)
   if (player.atk<=8){
@@ -779,7 +968,7 @@ function updatePlayer(){
   }
   // stairs (short cooldown so exiting doesn't instantly re-trigger them)
   if (player.stairCool>0) player.stairCool--;
-  if (R[key].tmpl==='stairs' && player.stairCool<=0){
+  if (R[key].tmpl==='stairs' && R.basement && player.stairCool<=0){
     const sx=5*TILE, sy=5*TILE;
     if (Math.abs(player.x-sx)<8 && Math.abs(player.y-sy)<8){
       sfx.stairs(); enterRoom('basement'); player.x=7.5*TILE; player.y=6.5*TILE;
@@ -789,7 +978,7 @@ function updatePlayer(){
   if (key==='basement' && player.stairCool<=0){
     const sx=7.5*TILE, sy=3*TILE;
     if (Math.abs(player.x-sx)<8 && Math.abs(player.y-sy)<8){
-      sfx.stairs(); enterRoom('5,3'); player.x=5*TILE; player.y=6*TILE;
+      sfx.stairs(); enterRoom(L.stairsRoom); player.x=5*TILE; player.y=6*TILE;
       player.stairCool=30;
     }
   }
@@ -805,7 +994,7 @@ function updatePlayer(){
       if (player._swungHit.has(e)) continue;
       if (overlap(sr,{x:e.x,y:e.y,w:e.w,h:e.h})){
         player._swungHit.add(e);
-        hurtEnemy(e,1);
+        hurtEnemy(e,1,'sword');
       }
     }
   }
@@ -845,6 +1034,74 @@ function updateEnemies(){
           if (!rectSolid(e.x,ny,12,12)) e.y=ny;
         } else if (Math.random()<0.02){
           const d=randDir(); e.vx=DIRV[d][0]*1.6; e.vy=DIRV[d][1]*1.6; e.hop=14;
+        }
+        break;
+      }
+      case 'zol': {
+        if (e.hop>0){ e.hop--;
+          const nx=e.x+e.vx, ny=e.y+e.vy;
+          if (!rectSolid(nx,e.y,14,14)) e.x=nx;
+          if (!rectSolid(e.x,ny,14,14)) e.y=ny;
+        } else if (Math.random()<0.015){
+          const d=randDir(); e.vx=DIRV[d][0]*1.1; e.vy=DIRV[d][1]*1.1; e.hop=16;
+        }
+        break;
+      }
+      case 'rope': {
+        if (e.charge){
+          const [dx,dy]=DIRV[e.dir];
+          const nx=e.x+dx*2.6, ny=e.y+dy*2.6;
+          if (rectSolid(nx,ny,14,14)) e.charge=false;
+          else { e.x=nx; e.y=ny; }
+        } else {
+          const [dx,dy]=DIRV[e.dir];
+          const nx=e.x+dx*0.5, ny=e.y+dy*0.5;
+          if (rectSolid(nx,ny,14,14) || Math.random()<0.02) e.dir=randDir();
+          else { e.x=nx; e.y=ny; }
+          // lunge when lined up with the player
+          if (Math.abs(e.y-py)<10){ e.dir = px>e.x?'right':'left'; e.charge=true; }
+          else if (Math.abs(e.x-px)<10){ e.dir = py>e.y?'down':'up'; e.charge=true; }
+        }
+        break;
+      }
+      case 'darknut': {
+        const [dx,dy]=DIRV[e.dir];
+        const nx=e.x+dx*0.65, ny=e.y+dy*0.65;
+        if (rectSolid(nx,ny,14,14) || Math.random()<0.008) e.dir=randDir();
+        else { e.x=nx; e.y=ny; }
+        break;
+      }
+      case 'bubble': {
+        const nx=e.x+e.vx, ny=e.y+e.vy;
+        if (rectSolid(nx,e.y,12,12)) e.vx*=-1; else e.x=nx;
+        if (rectSolid(e.x,ny,12,12)) e.vy*=-1; else e.y=ny;
+        break;
+      }
+      case 'dodongo': {
+        const [dx,dy]=DIRV[e.dir];
+        const nx=e.x+dx*0.55, ny=e.y+dy*0.55;
+        if (rectSolid(nx,ny,e.w,e.h) || Math.random()<0.006)
+          e.dir = ['left','right','left','right','up','down'][Math.floor(Math.random()*6)];
+        else { e.x=nx; e.y=ny; }
+        break;
+      }
+      case 'manhead': {
+        const g=e.grp;
+        if (g._f!==state.frame){ g._f=state.frame; g.t++;
+          const alive=enemies.filter(x=>x.type==='manhead').length;
+          const sp = 1 + (4-alive)*0.35;   // speeds up as heads fall
+          g.cx = 7.5*TILE + Math.sin(g.t*0.011*sp)*46;
+          g.cy = 4.5*TILE + Math.cos(g.t*0.016*sp)*26;
+        }
+        const pul = 7*Math.sin(g.t*0.05);
+        e.x = g.cx + e.dx + (e.dx?Math.sign(e.dx)*pul:0) - 7;
+        e.y = g.cy + e.dy + (e.dy?Math.sign(e.dy)*pul:0) - 7;
+        e.cool--;
+        if (e.cool<=0){
+          e.cool=150+Math.random()*120;
+          const ang=Math.atan2(py-e.y, px-e.x);
+          projectiles.push({who:'enemy', type:'fireball', x:e.x+7, y:e.y+7,
+                            vx:Math.cos(ang)*1.7, vy:Math.sin(ang)*1.7, w:6, h:6});
         }
         break;
       }
@@ -908,8 +1165,13 @@ function updateEnemies(){
       }
     }
     // contact damage
-    if (e.type!=='wallmaster' && overlap(pbox,{x:e.x,y:e.y,w:e.w,h:e.h})){
-      const dmg = e.type==='goriya'||e.type==='aquamentus' ? 2 : 1;
+    if (e.type==='bubble'){
+      if (overlap(pbox,{x:e.x,y:e.y,w:e.w,h:e.h}) && player.swordDisabled<=0){
+        player.swordDisabled=180; beep(180,0.3,'sawtooth',0.12,-80);
+        toast('YOUR SWORD ARM IS NUMB!');
+      }
+    } else if (e.type!=='wallmaster' && overlap(pbox,{x:e.x,y:e.y,w:e.w,h:e.h})){
+      const dmg = ['goriya','aquamentus','darknut','dodongo','manhead'].includes(e.type) ? 2 : 1;
       hurtPlayer(dmg, e.x+e.w/2);
     }
   }
@@ -934,7 +1196,7 @@ function updateProjectiles(){
       if (p.type==='beam' && rectSolid(p.x,p.y,p.w,p.h)) dead=true;
       for(const e of [...enemies]){
         if (overlap({x:p.x,y:p.y,w:p.w,h:p.h},{x:e.x,y:e.y,w:e.w,h:e.h})){
-          hurtEnemy(e,1); dead=true; break;
+          hurtEnemy(e,1,'beam'); dead=true; break;
         }
       }
     }
@@ -945,7 +1207,7 @@ function updateProjectiles(){
     const b=boomerangObj; b.t++; b.spin++;
     if (b.phase==='out'){
       b.x+=b.vx; b.y+=b.vy;
-      if (b.t>26 || rectSolid(b.x,b.y,8,8)) b.phase='back';
+      if (b.t>(player.magBoomer?38:26) || rectSolid(b.x,b.y,8,8)) b.phase='back';
     } else {
       const ang=Math.atan2(player.y+6-b.y, player.x+6-b.x);
       b.x+=Math.cos(ang)*3.4; b.y+=Math.sin(ang)*3.4;
@@ -954,10 +1216,23 @@ function updateProjectiles(){
     if (boomerangObj){
       for(const e of [...enemies]){
         if (overlap({x:b.x,y:b.y,w:8,h:8},{x:e.x,y:e.y,w:e.w,h:e.h})){
-          if (e.type==='keese'||e.type==='gel') hurtEnemy(e,1,true);
-          else if (e.type!=='aquamentus'){ e.stun=90; sfx.hit(); }
+          if (e.type==='keese'||e.type==='gel') hurtEnemy(e,1,'boomer');
+          else if (!BOSS_TYPES.includes(e.type) && e.type!=='bubble'){ e.stun=90; sfx.hit(); }
           b.phase='back';
         }
+      }
+    }
+  }
+  // bombs
+  for(const b of [...bombObjs]){
+    b.fuse--;
+    if (b.fuse<=0){
+      bombObjs.splice(bombObjs.indexOf(b),1);
+      effects.push({type:'boom', x:b.x-8, y:b.y-8, t:22});
+      beep(90,0.3,'sawtooth',0.2,-40);
+      for(const e of [...enemies]){
+        const ex=e.x+e.w/2, ey=e.y+e.h/2;
+        if (Math.hypot(ex-b.x, ey-b.y) < 30){ e.inv=0; hurtEnemy(e, 4, 'bomb'); }
       }
     }
   }
@@ -1028,7 +1303,7 @@ function renderRoomBG(key){
 }
 const bgCache={};
 function roomBG(key){
-  const ck = key+'|'+['N','S','W','E'].map(s=>doorState(key,s)).join('');
+  const ck = LVL+':'+key+'|'+['N','S','W','E'].map(s=>doorState(key,s)).join('');
   if (!bgCache[ck]) bgCache[ck]=renderRoomBG(key);
   return bgCache[ck];
 }
@@ -1089,6 +1364,17 @@ function drawEnemy(e){
     case 'goriya': drawSpriteAt('goriya', e.x, e.y, e.dir==='left'); break;
     case 'wallmaster': if(e.phase==='crawl') drawSpriteAt('wallmaster', e.x, e.y, player.x<e.x); break;
     case 'aquamentus': drawSpriteAt('aquamentus', e.x, e.y); break;
+    case 'rope': drawSpriteAt('rope', e.x, e.y, e.dir==='left'); break;
+    case 'zol': drawSpriteAt('zol', e.x, e.y + (e.hop>0?-2:0)); break;
+    case 'darknut': drawSpriteAt('darknut', e.x, e.y, e.dir==='left'); break;
+    case 'bubble': drawSpriteAt('bubble', e.x, e.y, (state.frame>>2)%2===0); break;
+    case 'dodongo': drawSpriteAt('dodongo', e.x, e.y, e.dir==='right'); break;
+    case 'manhead': {
+      const first = enemies.find(x=>x.type==='manhead');
+      if (first===e) drawSpriteAt('manbody', e.grp.cx-8, e.grp.cy-8);
+      drawSpriteAt('manhead', e.x, e.y);
+      break;
+    }
   }
 }
 function drawItem(it){
@@ -1100,7 +1386,10 @@ function drawItem(it){
     drawSpriteAt('triforce', it.x, it.y+bob);
   }
   else if (it.type==='heartcontainer') drawSpriteAt('heartbig', it.x, it.y+bob);
-  else drawSpriteAt(it.type==='heart'?'heart':it.type, it.x, it.y);
+  else {
+    const alias={bombs:'bomb', magboomerang:'boomerang_m'};
+    drawSpriteAt(alias[it.type]||it.type, it.x, it.y);
+  }
 }
 function drawProjectile(p){
   const y=p.y+PLAY_Y;
@@ -1121,8 +1410,8 @@ function drawOldManRoom(){
   drawSpriteAt('flame', 5.5*TILE, 3.2*TILE+(fl?0:1));
   drawSpriteAt('flame', 9.5*TILE, 3.2*TILE+(fl?1:0));
   ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace'; ctx.textAlign='center';
-  ctx.fillText('THE BOW WAITS BELOW', 128, PLAY_Y+6.6*TILE);
-  ctx.fillText('THE EASTERN WING.', 128, PLAY_Y+7.3*TILE);
+  const lines = R[state.room].text || [];
+  lines.forEach((ln,i)=> ctx.fillText(ln, 128, PLAY_Y+(6.6+0.7*i)*TILE));
   ctx.textAlign='left';
 }
 
@@ -1134,15 +1423,16 @@ function drawHUD(){
   ctx.fillStyle='#101010'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, 6*MCW+4, 6*MCH+4);
   for(let r=0;r<6;r++)for(let c=0;c<6;c++){
     const k=c+','+r; if(!R[k]) continue;
-    const show = player.hasMap || state.visited.has(k);
+    const show = LS.hasMap || LS.visited.has(k);
     if (!show) continue;
-    ctx.fillStyle = state.visited.has(k) ? '#3868f8' : '#20348c';
+    ctx.fillStyle = LS.visited.has(k) ? '#3868f8' : '#20348c';
     ctx.fillRect(MAP_ORIGIN.x+c*MCW, MAP_ORIGIN.y+r*MCH, MCW-1, MCH-1);
   }
   // compass: triforce room blinks red
-  if (player.hasCompass && (state.frame>>4)%2===0){
+  if (LS.hasCompass && (state.frame>>4)%2===0){
+    const [tc,tr]=L.triforceRoom.split(',').map(Number);
     ctx.fillStyle='#f83800';
-    ctx.fillRect(MAP_ORIGIN.x+3*MCW+2, MAP_ORIGIN.y+0*MCH+1, 3, 3);
+    ctx.fillRect(MAP_ORIGIN.x+tc*MCW+2, MAP_ORIGIN.y+tr*MCH+1, 3, 3);
   }
   // current room blinking green
   if (state.room!=='basement'){
@@ -1153,16 +1443,19 @@ function drawHUD(){
     }
   }
   ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
-  ctx.fillText('LEVEL-1', MAP_ORIGIN.x, 9);
-  // keys
-  ctx.drawImage(sprite('key'), 84, 14);
-  ctx.fillText('x'+player.keys, 100, 26);
+  ctx.fillText('LEVEL-'+LVL, MAP_ORIGIN.x, 9);
+  // keys and bombs
+  ctx.drawImage(sprite('key'), 84, 10);
+  ctx.fillText('x'+player.keys, 100, 20);
+  ctx.drawImage(sprite('bomb'), 84, 26);
+  ctx.fillText('x'+player.bombs, 100, 38);
   // items B/A boxes
   boxItem(140, 10, 'B', player.hasBoomerang?'boomerang':null);
   boxItem(166, 10, 'A', 'sword');
   if (player.hasBow) ctx.drawImage(sprite('bow'), 196, 14);
-  if (player.hasMap) ctx.drawImage(sprite('map'), 214, 14);
-  if (player.hasCompass) ctx.drawImage(sprite('compass'), 232, 16);
+  if (player.hasRaft) ctx.drawImage(sprite('raft'), 192, 32);
+  if (LS.hasMap) ctx.drawImage(sprite('map'), 214, 14);
+  if (LS.hasCompass) ctx.drawImage(sprite('compass'), 232, 16);
   // hearts
   ctx.fillStyle='#f83800'; ctx.fillText('-LIFE-', 140, 38);
   const maxH=player.maxhp/2;
@@ -1189,10 +1482,11 @@ function boxItem(x,y,label,item){
   ctx.strokeRect(x+0.5,y+0.5,22,22);
   ctx.fillStyle='#f8f8f8'; ctx.fillText(label, x+9, y-1);
   if (item==='sword'){
-    ctx.fillStyle='#c0c0d8'; ctx.fillRect(x+10, y+4, 3, 12);
+    ctx.fillStyle = player.swordDisabled>0 ? '#555' : '#c0c0d8';
+    ctx.fillRect(x+10, y+4, 3, 12);
     ctx.fillStyle='#a05018'; ctx.fillRect(x+7, y+14, 9, 3); ctx.fillRect(x+10, y+16, 3, 4);
   } else if (item==='boomerang'){
-    ctx.drawImage(sprite('boomerang'), x+3, y+3);
+    ctx.drawImage(sprite(player.magBoomer?'boomerang_m':'boomerang'), x+3, y+3);
   }
 }
 
@@ -1201,9 +1495,9 @@ function drawTitle(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   ctx.drawImage(sprite('triforce'), 120, 40);
   ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('THE FIRST LABYRINTH', 128, 90);
+  ctx.fillText('THE FIRST LABYRINTHS', 128, 90);
   ctx.fillStyle='#3868f8';
-  ctx.fillText('LEVEL 1 - THE EAGLE', 128, 108);
+  ctx.fillText('EAGLE - MOON - MANJI', 128, 108);
   ctx.fillStyle='#888'; ctx.font='8px monospace';
   ctx.fillText('A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 128);
   ctx.drawImage(sprite('link_down'), 120, 140);
@@ -1220,6 +1514,18 @@ function drawDead(){
   ctx.fillText('PRESS ENTER TO TRY AGAIN', 128, 140);
   ctx.textAlign='left';
 }
+function drawLevelClear(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  ctx.drawImage(sprite('triforce'), 120, 56);
+  ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
+  ctx.fillText('LEVEL '+LVL+' - THE '+L.name+' - CLEAR!', 128, 100);
+  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
+  ctx.fillText('A FRAGMENT OF THE TRIFORCE IS YOURS.', 128, 122);
+  ctx.fillStyle=(state.frame>>4)%2===0?'#f8f8f8':'#555'; ctx.font='10px monospace';
+  ctx.fillText('PRESS ENTER FOR LEVEL '+(LVL+1), 128, 160);
+  ctx.drawImage(sprite('link_down'), 120, 178);
+  ctx.textAlign='left';
+}
 function drawWin(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   const t=state.frame;
@@ -1233,9 +1539,9 @@ function drawWin(){
     ctx.fillRect((t*3+i*47)%256, (i*23+t)%232, 2, 2);
   }
   ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('YOU GOT THE TRIFORCE FRAGMENT!', 128, 130);
+  ctx.fillText('YOU GOT THE TRIFORCE FRAGMENTS!', 128, 130);
   ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
-  ctx.fillText('THE FIRST LABYRINTH IS CONQUERED.', 128, 150);
+  ctx.fillText('ALL THREE LABYRINTHS ARE CONQUERED.', 128, 150);
   ctx.fillText('PRESS ENTER FOR TITLE', 128, 170);
   ctx.drawImage(sprite('link_down'), 120, 185);
   ctx.textAlign='left';
@@ -1247,6 +1553,7 @@ function frame(){
   if (state.msgTimer>0) state.msgTimer--;
 
   if (state.mode==='title'){ drawTitle(); requestAnimationFrame(frame); return; }
+  if (state.mode==='levelclear'){ drawLevelClear(); requestAnimationFrame(frame); return; }
   if (state.mode==='win'){ drawWin(); requestAnimationFrame(frame); return; }
 
   if (state.mode==='play'){
@@ -1279,9 +1586,18 @@ function frame(){
     if (boomerangObj){
       ctx.save(); ctx.translate(boomerangObj.x, boomerangObj.y+PLAY_Y);
       ctx.rotate(boomerangObj.spin*0.35);
-      ctx.drawImage(sprite('boomerang'), -8, -8); ctx.restore();
+      ctx.drawImage(sprite(player.magBoomer?'boomerang_m':'boomerang'), -8, -8); ctx.restore();
     }
+    for(const b of bombObjs) drawSpriteAt('bomb', b.x-8, b.y-8);
     for(const f of effects){
+      if (f.type==='boom'){
+        const r=(22-f.t)*1.6;
+        ctx.fillStyle=(f.t>>1)%2?'#f87800':'#f8d038';
+        ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r, 0, 7); ctx.fill();
+        ctx.fillStyle='#fff';
+        ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r*0.5, 0, 7); ctx.fill();
+        continue;
+      }
       ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8d038';
       const r=16-f.t;
       ctx.fillRect(f.x+8-r/2, PLAY_Y+f.y+8-r/2, 2, 2);
