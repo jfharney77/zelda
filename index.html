@@ -48,6 +48,8 @@ const PAL = {
   D:'#30a860', // zol body (brightened vs 'd' to read on the navy floor)
   p:'#e8d8a0', // paper / sand
   u:'#8888c8', // pale blue (gel highlight)
+  s:'#b0b0b0', // stone light (basement bricks)
+  t:'#606060', // stone dark / mortar
 };
 
 // ---------------- sprites (original pixel art) ----------------
@@ -157,6 +159,21 @@ link_hold:[  // item-get pose: facing camera, both arms raised, hands meeting ov
 "....gggggggg....",
 ".....gg..gg.....",
 ".....hh..hh.....",
+],
+link_climb:[  // back view on a ladder: left arm reaching up, right leg raised; flip for the other stride
+"...f............",
+"...f..hhhh......",
+"...fhhhhhhh.....",
+"....hhhhhhh.....",
+".....hhhhhh.....",
+"....g.gggg......",
+"....gggggggg....",
+"....ggggggggf...",
+"....ggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".........hh.....",
 ],
 link_atk_down:[  // attack pose: arm thrust down (hand cols 6-7), body leaned 1px into the swing
 "................",
@@ -757,6 +774,7 @@ const player = {
   atk:0, inv:0, dead:false, stairCool:0, swordDisabled:0, stepDist:0,
 };
 let enemies=[], projectiles=[], floorItems=[], effects=[], bombObjs=[];
+let pendingDrops=[]; // room-clear drops queued to appear at death-burst frame 8
 let boomerangObj=null;
 let scroll=null; // {dir, t, from, to}
 
@@ -861,6 +879,7 @@ function enterRoom(key, fromSide){
   LS.visited.add(key);
   solids = buildSolids(key);
   enemies=[]; projectiles=[]; floorItems=[]; effects=[]; bombObjs=[]; boomerangObj=null;
+  pendingDrops=[]; // drops only ever appear in the room they were earned in
   const room = R[key];
   // enemies (respawn unless cleared-with-drop room already cleared, boss stays dead)
   const isCleared = LS.cleared.has(key);
@@ -879,11 +898,17 @@ function enterRoom(key, fromSide){
   if (key===L.bossRoom && LS.bossDead && !LS.taken.has('heart')){
     floorItems.push({type:'heartcontainer', x:7.5*TILE, y:5*TILE});
   }
+  if (key==='basement'){ // two keese always guard the cellar corridor
+    for(const bx of [5*TILE, 9.5*TILE])
+      enemies.push({type:'keese', x:bx, y:7.4*TILE, w:14,h:14, hp:1, dir:'down',
+                    t:0, inv:0, stun:0, vx:0, vy:0, a:Math.random()*6.28});
+  }
 }
 function placeItem(type, key){
   let x=7.5*TILE, y=5*TILE;
   if (type==='triforce'){ x=7.5*TILE; y=4.5*TILE; }
   if (type==='bow'){ x=7.5*TILE; y=5*TILE; }
+  if (key==='basement'){ x=8*TILE; y=BAS.ledgeFeet-16; } // resting on the alcove ledge
   floorItems.push({type, x, y});
 }
 function spawnEnemy(t, key){
@@ -948,7 +973,7 @@ function updateDying(){
   const t = state.deathT++;
   if (t===20) sfx.die();                                                // descending notes start at the spin
   if (t===100) effects.push({type:'poof', x:player.x, y:player.y, t:16});
-  for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
+  for(const f of [...effects]){ if (f.delay>0){ f.delay--; continue; } f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
   if (t>=140) state.mode='dead';
 }
 const BOSS_TYPES=['aquamentus','dodongo','manhead'];
@@ -968,6 +993,40 @@ function applyKnockback(e){
   if (perp >= 8) return; // glancing hit — no shove
   e.kb={dx:dx*4, dy:dy*4, frames:4};
 }
+// death visuals (GRAPHICS_IMPROVEMENT_11): impact flash + starburst pop
+function killFlashSprite(e){ // solid-white sprite for the killing frame; null when no plain sprite exists
+  const fl=(state.frame>>3)%2===0;
+  let name=null, flip=false;
+  switch(e.type){
+    case 'keese': name=fl?'keese0':'keese1'; break;
+    case 'gel': case 'zol': case 'aquamentus': case 'manhead': name=e.type; break;
+    case 'stalfos': name='stalfos'; flip=fl; break;
+    case 'goriya': case 'rope': case 'darknut': name=e.type; flip=e.dir==='left'; break;
+    case 'dodongo': name='dodongo'; flip=e.dir==='right'; break;
+    case 'wallmaster': if (e.phase!=='crawl') return null; name='wallmaster'; flip=player.x<e.x; break;
+    default: {
+      const def=ENEMY_DEFS[e.type];
+      if (!def || def.draw) return null; // custom draw hook: no canvas to whiten, skip gracefully
+      name=def.sprite||e.type; flip=e.dir==='left';
+    }
+  }
+  if (!SPR[name]) return null;
+  return sprite(name, flip, 'hurtW');
+}
+function spawnDeathBurst(e, img, big){
+  const jit=()=>Array.from({length:8},()=>Math.random()-0.5);
+  const cx=e.x+e.w/2-8, cy=e.y+e.h/2-8; // effect renderers center on x+8,y+8
+  if (img) effects.push({type:'flash', img, x:e.x, y:e.y, t:2});
+  if (!big){ effects.push({type:'burst', x:cx, y:cy, t:20, j:jit()}); return; }
+  // boss: 3 staggered bursts across the bounding box, then a white-out ring + 8 sparks (~12 concurrent)
+  const pts=[[e.x, e.y],[cx, cy],[e.x+e.w-16, e.y+e.h-16]];
+  pts.forEach(([px,py],i)=>effects.push({type:'burst', x:px, y:py, t:20, delay:i*6, j:jit()}));
+  effects.push({type:'boom', x:cx, y:cy, t:24, t0:24, scale:1.5, white:true, delay:18});
+  for(let i=0;i<8;i++){
+    const a=i/8*Math.PI*2+Math.random()*0.6;
+    effects.push({type:'spark', x:cx, y:cy, vx:Math.cos(a)*1.3, vy:Math.sin(a)*1.3, t:30, delay:18});
+  }
+}
 function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
   if (e.inv>0) return false;
   if (e.type==='bubble') return false;                       // untouchable
@@ -984,7 +1043,7 @@ function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
   e.hp-=dmg; e.inv=20; sfx.hit();
   if (e.hp>0 && (src==='sword'||src==='beam')) applyKnockback(e);
   if (e.hp<=0){
-    effects.push({type:'poof', x:e.x, y:e.y, t:16});
+    const flashImg = killFlashSprite(e); // capture impact frame before the enemy is gone
     enemies.splice(enemies.indexOf(e),1);
     sfx.enemyDie();
     if (e.type==='zol'){ // splits into two gels
@@ -998,6 +1057,7 @@ function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
     const bossDown = e.type==='aquamentus' || e.type==='dodongo' ||
       (e.type==='manhead' && !enemies.some(x=>x.type==='manhead')) ||
       (edef && edef.boss && !enemies.some(x=>isBossType(x.type)));
+    spawnDeathBurst(e, flashImg, bossDown || e.w>20); // visuals only — game state below is untouched
     if (bossDown){
       LS.bossDead=true; sfx.item();
       floorItems.push({type:'heartcontainer', x:7.5*TILE, y:5*TILE});
@@ -1012,12 +1072,13 @@ function onEnemiesMaybeCleared(){
   if (enemies.some(e=>e.type!=='bubble' && !(ENEMY_DEFS[e.type]&&ENEMY_DEFS[e.type].undying))) return;
   const key=state.room, room=R[key];
   if (room.drop==='bombs'){ // bombs are farmable so Dodongo can never soft-lock
-    if (!floorItems.some(i=>i.type==='bombs')) placeItem('bombs', key);
+    if (!floorItems.some(i=>i.type==='bombs') && !pendingDrops.some(d=>d.type==='bombs'))
+      pendingDrops.push({type:'bombs', key, t:8}); // spawns from inside the death burst
     return;
   }
   if (!LS.cleared.has(key)){
     LS.cleared.add(key);
-    if (room.drop && !LS.taken.has(key)) placeItem(room.drop, key);
+    if (room.drop && !LS.taken.has(key)) pendingDrops.push({type:room.drop, key, t:8});
   }
 }
 
@@ -1107,6 +1168,8 @@ function tryUnlock(){
 }
 
 function updatePlayer(){
+  if (state.room==='basement'){ updateBasementPlayer(); return; }
+  player.climbing=false;
   if (player.inv>0) player.inv--;
   if (player.swordDisabled>0) player.swordDisabled--;
   // attack
@@ -1167,18 +1230,84 @@ function updatePlayer(){
   if (R[key].tmpl==='stairs' && R.basement && player.stairCool<=0){
     const sx=5*TILE, sy=5*TILE;
     if (Math.abs(player.x-sx)<8 && Math.abs(player.y-sy)<8){
-      sfx.stairs(); enterRoom('basement'); player.x=7.5*TILE; player.y=6.5*TILE;
-      player.stairCool=30;
-    }
-  }
-  if (key==='basement' && player.stairCool<=0){
-    const sx=7.5*TILE, sy=3*TILE;
-    if (Math.abs(player.x-sx)<8 && Math.abs(player.y-sy)<8){
-      sfx.stairs(); enterRoom(L.stairsRoom); player.x=5*TILE; player.y=6*TILE;
+      // arrive at the TOP of the tall ladder; first act is the climb down
+      sfx.stairs(); enterRoom('basement');
+      player.x=BAS.ladderX-8; player.y=-6; player.dir='up'; player.climbing=true;
       player.stairCool=30;
     }
   }
   // pickups
+  const pbox={x:player.x+2,y:player.y+2,w:12,h:12};
+  for(const it of [...floorItems]){
+    if (overlap(pbox,{x:it.x,y:it.y,w:14,h:14})) pickup(it);
+  }
+  // sword hits
+  if (player.atk>4){
+    const sr=swordRect();
+    for(const e of [...enemies]){
+      if (player._swungHit.has(e)) continue;
+      if (overlap(sr,{x:e.x,y:e.y,w:e.w,h:e.h})){
+        player._swungHit.add(e);
+        hurtEnemy(e,1,'sword');
+      }
+    }
+  }
+}
+
+// side-view cellar movement: lanes + ladders, NES rules (no gravity, no diagonals)
+function updateBasementPlayer(){
+  if (player.inv>0) player.inv--;
+  if (player.swordDisabled>0) player.swordDisabled--;
+  if (player.stairCool>0) player.stairCool--;
+  const feet=()=>player.y+13, cx=()=>player.x+8;
+  const onCorridor = Math.abs(feet()-BAS.corridorFeet)<0.5;
+  const onLedge = Math.abs(feet()-BAS.ledgeFeet)<0.5;
+  player.climbing = !onCorridor && !onLedge; // strictly between lanes ⇒ on a ladder
+  // sword: floor lanes only, horizontal only, never a beam down here
+  if (player.atk>0) player.atk--;
+  else if (held.attack() && !player._atkHeld && player.swordDisabled<=0 && !player.climbing
+           && (player.dir==='left'||player.dir==='right')){
+    player.atk=14; player._swungHit=new Set(); sfx.sword();
+  }
+  player._atkHeld = held.attack();
+  const sp=1.2;
+  if (player.atk<=8){
+    if (held.up()||held.down()){
+      const dy = held.up()?-sp:sp;
+      // only when aligned with a ladder column (short ladder only spans ledge<->corridor)
+      let ladX=null;
+      if (Math.abs(cx()-BAS.ladderX)<=4) ladX=BAS.ladderX;
+      else if (Math.abs(cx()-BAS.ladder2X)<=4 &&
+               feet()+dy>=BAS.ledgeFeet-1 && feet()+dy<=BAS.corridorFeet) ladX=BAS.ladder2X;
+      if (ladX!==null){
+        player.x += Math.max(-1.5, Math.min(1.5, ladX-cx())); // auto-snap to the rails
+        let nf = feet()+dy;
+        if (ladX===BAS.ladder2X) nf=Math.max(BAS.ledgeFeet, Math.min(BAS.corridorFeet, nf));
+        else nf=Math.min(BAS.corridorFeet, nf); // tall ladder is open at the top (exit)
+        player.y = nf-13;
+        player.dir='up';
+        player.stepDist += sp;
+      }
+    } else if (held.left()||held.right()){
+      const dx = held.left()?-sp:sp;
+      if (onCorridor||onLedge){
+        const x0 = onCorridor?BAS.corridorX0:BAS.ledgeX0;
+        const x1 = onCorridor?BAS.corridorX1:BAS.ledgeX1;
+        const ox=player.x;
+        player.x = Math.max(x0, Math.min(x1, player.x+dx));
+        player.dir = dx<0?'left':'right';
+        player.stepDist += Math.abs(player.x-ox);
+      }
+    }
+  }
+  // deliberately climbing off the top of the tall ladder returns to the stairs room
+  if (feet()<4 && held.up() && player.stairCool<=0){
+    sfx.stairs(); enterRoom(L.stairsRoom);
+    player.x=5*TILE; player.y=6*TILE; player.dir='down';
+    player.stairCool=30; player.climbing=false;
+    return;
+  }
+  // pickups (the item-get ceremony fires from pickup() as usual)
   const pbox={x:player.x+2,y:player.y+2,w:12,h:12};
   for(const it of [...floorItems]){
     if (overlap(pbox,{x:it.x,y:it.y,w:14,h:14})) pickup(it);
@@ -1227,6 +1356,13 @@ function updateEnemies(){
         e.a += (Math.random()-0.5)*0.3;
         const sp = 0.9+0.5*Math.sin(e.t*0.05);
         e.x += Math.cos(e.a)*sp; e.y += Math.sin(e.a)*sp;
+        if (state.room==='basement'){ // stay inside the corridor hollow
+          const x0=BAS.corridor.x0*TILE+2, x1=(BAS.corridor.x1)*TILE-2;
+          const y0=BAS.corridor.y0*TILE-2, y1=BAS.corridor.y1*TILE+4;
+          if (e.x<x0||e.x>x1){ e.a=Math.PI-e.a; e.x=Math.max(x0,Math.min(x1,e.x)); }
+          if (e.y<y0||e.y>y1){ e.a=-e.a; e.y=Math.max(y0,Math.min(y1,e.y)); }
+          break;
+        }
         if (e.x<2*TILE||e.x>13.2*TILE) e.a=Math.PI-e.a;
         if (e.y<2*TILE||e.y>8.2*TILE) e.a=-e.a;
         break;
@@ -1447,7 +1583,10 @@ function updateProjectiles(){
       }
     }
   }
-  for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
+  for(const f of [...effects]){ if (f.delay>0){ f.delay--; continue; } f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
+  for(const d of [...pendingDrops]){ // drops materialize at burst frame 8
+    if (--d.t<=0){ pendingDrops.splice(pendingDrops.indexOf(d),1); placeItem(d.type, d.key); }
+  }
 }
 
 function updateScroll(){
@@ -1475,11 +1614,50 @@ function updateScroll(){
 // Per-dungeon color theme (see levels/API.md). Levels without a `theme` use this.
 const DEFAULT_THEME={ wall:'#2038ec', wallDark:'#0c1878', wallLight:'#4a5cff',
                       block:'#3048f0', floor:'#0c0c2c', grid:'#101040' };
-function renderRoomBG(key, phase){
-  phase = phase?1:0; // two-phase ambient animation (wall torches)
+// ---------------- side-view basement (BASEMENT_SPEC.md) ----------------
+// The cellar is an elevation view: brick wall, black hollows, ladder lanes.
+// All coordinates are the usual room pixels; "feet" = sprite bottom (y+13).
+const BAS = {
+  ladderX: 2*TILE+8,   // tall ladder center (col 2), ceiling to corridor floor
+  ladder2X: 11*TILE+8, // short ladder center (col 11), ledge to corridor floor
+  corridorFeet: 9*TILE, ledgeFeet: 5*TILE,       // walkable floor lines
+  corridorX0: 2*TILE, corridorX1: 13*TILE,       // player.x range per lane
+  ledgeX0: 5*TILE, ledgeX1: 11*TILE,
+  alcove:   {x0:5, y0:2, x1:11, y1:4},           // black hollows, in tiles
+  corridor: {x0:2, y0:7, x1:13, y1:8},
+};
+function drawLadder(g,x,y0,y1){
+  g.fillStyle=PAL.w;
+  g.fillRect(x+3,y0,2,y1-y0); g.fillRect(x+11,y0,2,y1-y0);
+  g.fillStyle=PAL.s;
+  for(let y=y0+2;y<y1;y+=4) g.fillRect(x+3,y,10,2);
+}
+function renderBasementBG(){
   const c=document.createElement('canvas'); c.width=COLS*TILE; c.height=ROWS*TILE;
   const g=c.getContext('2d');
+  // running-bond masonry: 8x4 bricks, 1px mortar, sparse darker bricks
+  g.fillStyle=PAL.t; g.fillRect(0,0,c.width,c.height);
+  for(let cy=0; cy<ROWS*TILE; cy+=4){
+    const off=(cy/4)%2 ? 4 : 0;
+    for(let bx=-8; bx<COLS*TILE; bx+=8){
+      g.fillStyle = ((bx+off)/1 + cy*3.7)%29 < 2 ? '#8a8a8a' : PAL.s;
+      g.fillRect(bx+off+1, cy+1, 7, 3);
+    }
+  }
+  g.fillStyle='#000';
+  for(const h of [BAS.alcove, BAS.corridor])
+    g.fillRect(h.x0*TILE, h.y0*TILE, (h.x1-h.x0+1)*TILE, (h.y1-h.y0+1)*TILE);
+  drawLadder(g, 2*TILE, 0, BAS.corridorFeet);           // tall ladder
+  drawLadder(g, 11*TILE, BAS.ledgeFeet, BAS.corridorFeet); // short ladder
+  return c;
+}
+
+function renderRoomBG(key, phase){
+  phase = phase?1:0; // two-phase ambient animation (wall torches)
   const room=R[key];
+  if (room.tmpl==='basement') return renderBasementBG();
+  const c=document.createElement('canvas'); c.width=COLS*TILE; c.height=ROWS*TILE;
+  const g=c.getContext('2d');
   const T=L.theme||DEFAULT_THEME;
   const wallC=T.wall, wallD=T.wallDark, floorC=T.floor;
   // floor
@@ -1509,11 +1687,6 @@ function renderRoomBG(key, phase){
     g.fillStyle='#000'; g.fillRect(5*TILE,5*TILE,TILE,TILE);
     g.fillStyle='#666';
     for(let i=0;i<4;i++) g.fillRect(5*TILE, 5*TILE+i*4, TILE-i*4, 3);
-  }
-  if (room.tmpl==='basement'){
-    g.fillStyle='#000'; g.fillRect(7*TILE,3*TILE,2*TILE,TILE);
-    g.fillStyle='#666';
-    for(let i=0;i<4;i++) g.fillRect(7*TILE, 3*TILE+i*4, 2*TILE-i*6, 3);
   }
   // wall torches: boss and old-man rooms get flames at the four inner wall
   // corners, flickering 1px between the two background phases
@@ -1620,6 +1793,10 @@ function drawPlayer(){
     if (player.inv>56) palSwap='hurtW'; // brief full-white flash on impact
     else palSwap=[null,'hurtR','hurtW','hurtO'][(state.frame>>1)%4];
   }
+  if (state.room==='basement' && player.climbing){ // ladder pose: alternate stride by flipping
+    drawSpriteAt('link_climb', player.x, player.y, Math.floor(player.stepDist/8)%2===1, palSwap);
+    return;
+  }
   let name='link_down', flip=false;
   if (player.dir==='up') name='link_up';
   else if (player.dir==='left'){ name='link_side'; flip=true; }
@@ -1697,10 +1874,92 @@ function drawOldManRoom(){
   const fl=(state.frame>>3)%2===0;
   drawSpriteAt('flame', 5.5*TILE, 3.2*TILE+(fl?0:1));
   drawSpriteAt('flame', 9.5*TILE, 3.2*TILE+(fl?1:0));
-  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace'; ctx.textAlign='center';
   const lines = R[state.room].text || [];
-  lines.forEach((ln,i)=> ctx.fillText(ln, 128, PLAY_Y+(6.6+0.7*i)*TILE));
-  ctx.textAlign='left';
+  lines.forEach((ln,i)=> drawText(ctx, ln, 128, PLAY_Y+(6.6+0.7*i)*TILE-7, '#f8f8f8', 1, 'center'));
+}
+
+// ---------------- bitmap text (original 5x7 pixel font) ----------------
+// FONT rows: '.'=transparent, '#'=pixel. Caps only — drawText uppercases input.
+// Keep this block byte-identical between index.html and overworld.html.
+const FONT={
+' ':['.....','.....','.....','.....','.....','.....','.....'],
+'A':['.###.','#...#','#...#','#####','#...#','#...#','#...#'],
+'B':['####.','#...#','#...#','####.','#...#','#...#','####.'],
+'C':['.###.','#...#','#....','#....','#....','#...#','.###.'],
+'D':['####.','#...#','#...#','#...#','#...#','#...#','####.'],
+'E':['#####','#....','#....','####.','#....','#....','#####'],
+'F':['#####','#....','#....','####.','#....','#....','#....'],
+'G':['.###.','#...#','#....','#.###','#...#','#...#','.###.'],
+'H':['#...#','#...#','#...#','#####','#...#','#...#','#...#'],
+'I':['.###.','..#..','..#..','..#..','..#..','..#..','.###.'],
+'J':['..###','...#.','...#.','...#.','...#.','#..#.','.##..'],
+'K':['#...#','#..#.','#.#..','##...','#.#..','#..#.','#...#'],
+'L':['#....','#....','#....','#....','#....','#....','#####'],
+'M':['#...#','##.##','#.#.#','#.#.#','#...#','#...#','#...#'],
+'N':['#...#','##..#','#.#.#','#..##','#...#','#...#','#...#'],
+'O':['.###.','#...#','#...#','#...#','#...#','#...#','.###.'],
+'P':['####.','#...#','#...#','####.','#....','#....','#....'],
+'Q':['.###.','#...#','#...#','#...#','#.#.#','#..#.','.##.#'],
+'R':['####.','#...#','#...#','####.','#.#..','#..#.','#...#'],
+'S':['.####','#....','#....','.###.','....#','....#','####.'],
+'T':['#####','..#..','..#..','..#..','..#..','..#..','..#..'],
+'U':['#...#','#...#','#...#','#...#','#...#','#...#','.###.'],
+'V':['#...#','#...#','#...#','#...#','#...#','.#.#.','..#..'],
+'W':['#...#','#...#','#...#','#.#.#','#.#.#','##.##','#...#'],
+'X':['#...#','#...#','.#.#.','..#..','.#.#.','#...#','#...#'],
+'Y':['#...#','#...#','.#.#.','..#..','..#..','..#..','..#..'],
+'Z':['#####','....#','...#.','..#..','.#...','#....','#####'],
+'0':['.###.','#...#','#..##','#.#.#','##..#','#...#','.###.'],
+'1':['..#..','.##..','..#..','..#..','..#..','..#..','.###.'],
+'2':['.###.','#...#','....#','...#.','..#..','.#...','#####'],
+'3':['.###.','#...#','....#','..##.','....#','#...#','.###.'],
+'4':['...#.','..##.','.#.#.','#..#.','#####','...#.','...#.'],
+'5':['#####','#....','####.','....#','....#','#...#','.###.'],
+'6':['.###.','#....','#....','####.','#...#','#...#','.###.'],
+'7':['#####','....#','...#.','..#..','.#...','.#...','.#...'],
+'8':['.###.','#...#','#...#','.###.','#...#','#...#','.###.'],
+'9':['.###.','#...#','#...#','.####','....#','....#','.###.'],
+'-':['.....','.....','.....','.###.','.....','.....','.....'],
+'.':['.....','.....','.....','.....','.....','.##..','.##..'],
+',':['.....','.....','.....','.....','..##.','..##.','.#...'],
+'!':['..#..','..#..','..#..','..#..','..#..','.....','..#..'],
+'?':['.###.','#...#','....#','...#.','..#..','.....','..#..'],
+"'":['..##.','..#..','.#...','.....','.....','.....','.....'],
+'x':['.....','.....','#...#','.#.#.','..#..','.#.#.','#...#'],
+'(':['...#.','..#..','.#...','.#...','.#...','..#..','...#.'],
+')':['.#...','..#..','...#.','...#.','...#.','..#..','.#...'],
+':':['.....','.##..','.##..','.....','.##..','.##..','.....'],
+'&':['.##..','#..#.','#.#..','.#...','#.#.#','#..#.','.##.#'],
+};
+const FONT_KEYS=Object.keys(FONT);
+const fontStrips={}; // pre-rasterized glyph strip per color|scale, built lazily
+function fontStrip(color,scale){
+  const key=color+'|'+scale;
+  if (fontStrips[key]) return fontStrips[key];
+  const cv=document.createElement('canvas');
+  cv.width=FONT_KEYS.length*6*scale; cv.height=7*scale;
+  const g=cv.getContext('2d'); g.fillStyle=color;
+  FONT_KEYS.forEach((ch,i)=>{
+    const rows=FONT[ch];
+    for(let r=0;r<7;r++)for(let c=0;c<5;c++)
+      if (rows[r][c]==='#') g.fillRect((i*6+c)*scale, r*scale, scale, scale);
+  });
+  return fontStrips[key]=cv;
+}
+// y is the glyph TOP (not a text baseline). Advance = 6px per char (x scale).
+// Unknown characters keep their advance width but draw nothing.
+function drawText(g,str,x,y,color,scale,align){
+  scale=scale||1; str=String(str);
+  const w=str.length*6*scale;
+  let px=Math.round(align==='center'? x-w/2 : align==='right'? x-w : x);
+  y=Math.round(y);
+  const strip=fontStrip(color,scale);
+  for(const raw of str){
+    const ch=FONT[raw]? raw : raw.toUpperCase();
+    const i=FONT_KEYS.indexOf(ch);
+    if (i>=0) g.drawImage(strip, i*6*scale, 0, 5*scale, 7*scale, px, y, 5*scale, 7*scale);
+    px+=6*scale;
+  }
 }
 
 // ---------------- HUD ----------------
@@ -1730,13 +1989,12 @@ function drawHUD(){
       ctx.fillRect(MAP_ORIGIN.x+c*MCW+2, MAP_ORIGIN.y+r*MCH+1, 3, 3);
     }
   }
-  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
-  ctx.fillText('LEVEL-'+LVL, MAP_ORIGIN.x, 9);
+  drawText(ctx, 'LEVEL-'+LVL, MAP_ORIGIN.x, 2, '#f8f8f8');
   // keys and bombs
   ctx.drawImage(sprite('key'), 84, 10);
-  ctx.fillText('x'+player.keys, 100, 20);
+  drawText(ctx, 'x'+player.keys, 100, 13, '#f8f8f8');
   ctx.drawImage(sprite('bomb'), 84, 26);
-  ctx.fillText('x'+player.bombs, 100, 38);
+  drawText(ctx, 'x'+player.bombs, 100, 31, '#f8f8f8');
   // items B/A boxes
   boxItem(140, 10, 'B', player.hasBoomerang?'boomerang':null);
   boxItem(166, 10, 'A', 'sword');
@@ -1745,7 +2003,7 @@ function drawHUD(){
   if (LS.hasMap) ctx.drawImage(sprite('map'), 214, 14);
   if (LS.hasCompass) ctx.drawImage(sprite('compass'), 232, 16);
   // hearts
-  ctx.fillStyle='#f83800'; ctx.fillText('-LIFE-', 140, 38);
+  drawText(ctx, '-LIFE-', 140, 31, '#f83800');
   const maxH=player.maxhp/2;
   for(let i=0;i<maxH;i++){
     const full = player.hp >= (i+1)*2, half = !full && player.hp===i*2+1;
@@ -1754,10 +2012,7 @@ function drawHUD(){
     // little heart
     heartShape(x,y, full? '#f83800' : half? '#a83020':'#401010', half);
   }
-  if (state.msgTimer>0){
-    ctx.fillStyle='#f8f8f8'; ctx.textAlign='center';
-    ctx.fillText(state.msg, 128, HUD_H-2); ctx.textAlign='left';
-  }
+  if (state.msgTimer>0) drawText(ctx, state.msg, 128, HUD_H-9, '#f8f8f8', 1, 'center');
 }
 function heartShape(x,y,color,half){
   ctx.fillStyle=color;
@@ -1768,7 +2023,7 @@ function heartShape(x,y,color,half){
 function boxItem(x,y,label,item){
   ctx.strokeStyle='#3868f8'; ctx.lineWidth=1;
   ctx.strokeRect(x+0.5,y+0.5,22,22);
-  ctx.fillStyle='#f8f8f8'; ctx.fillText(label, x+9, y-1);
+  drawText(ctx, label, x+9, y-8, '#f8f8f8');
   if (item==='sword'){
     ctx.fillStyle = player.swordDisabled>0 ? '#555' : '#c0c0d8';
     ctx.fillRect(x+10, y+4, 3, 12);
@@ -1779,40 +2034,116 @@ function boxItem(x,y,label,item){
 }
 
 // ---------------- screens ----------------
+// ---------------- title screen ----------------
+// Original-art homage to the classic title composition: rose sky, dark
+// cliffs framing the edges, a leafy vine border, a pale triforce behind
+// chunky shadowed block letters, and the hero's sword resting beneath.
+const BLOCK_FONT={
+ T:['11111','..1..','..1..','..1..','..1..','..1..','..1..'],
+ H:['1...1','1...1','1...1','11111','1...1','1...1','1...1'],
+ E:['11111','1....','1....','1111.','1....','1....','11111'],
+ N:['1...1','11..1','1.1.1','1..11','1...1','1...1','1...1'],
+ I:['11111','..1..','..1..','..1..','..1..','..1..','11111'],
+ L:['1....','1....','1....','1....','1....','1....','11111'],
+ A:['.111.','1...1','1...1','11111','1...1','1...1','1...1'],
+ B:['1111.','1...1','1...1','1111.','1...1','1...1','1111.'],
+ Y:['1...1','1...1','.1.1.','..1..','..1..','..1..','..1..'],
+ R:['1111.','1...1','1...1','1111.','1.1..','1..1.','1...1'],
+ S:['.1111','1....','1....','.111.','....1','....1','1111.'],
+};
+function blockText(g,s,cx,y,sc,color,shadow){
+  const x0=Math.round(cx-(s.length*6*sc-sc)/2);
+  for(const [col,off] of (shadow?[[shadow,sc],[color,0]]:[[color,0]])){
+    g.fillStyle=col;
+    let x=x0;
+    for(const ch of s){
+      const gl=BLOCK_FONT[ch];
+      if(gl) for(let r=0;r<7;r++)for(let c=0;c<5;c++)
+        if(gl[r][c]==='1') g.fillRect(x+c*sc+off, y+r*sc+off, sc, sc);
+      x+=6*sc;
+    }
+  }
+}
+function prand(i){ let t=Math.imul(i+1,2654435761); t^=t>>>13; t=Math.imul(t,1103515245); return ((t^(t>>>16))>>>0)/4294967296; }
+let titleBG=null;
+function renderTitleBG(){
+  const c=document.createElement('canvas'); c.width=256; c.height=232;
+  const g=c.getContext('2d');
+  g.fillStyle='#e8a494'; g.fillRect(0,0,256,232);          // dusty rose sky
+  // dark blocky cliffs on both edges
+  for(const dir of [1,-1]){
+    for(let y=0;y<232;y+=4){
+      const i=y/4+(dir>0?0:97);
+      const w=10+Math.floor(prand(i)*16)+((y>190||y<30)?8:0);
+      g.fillStyle='#20201c';
+      if(dir>0) g.fillRect(0,y,w,4); else g.fillRect(256-w,y,w,4);
+      g.fillStyle= prand(i+300)<0.5 ? '#4a4a44' : '#68685e';
+      const hw=Math.max(3, w-5-Math.floor(prand(i+700)*6));
+      if(dir>0) g.fillRect(0,y,hw,4); else g.fillRect(256-hw,y,hw,4);
+    }
+  }
+  // vine border around the title panel
+  const bx0=38, by0=30, bx1=214, by1=180;
+  const leaf=(x,y,i)=>{
+    g.fillStyle= prand(i)<0.5 ? '#2c8a3a' : '#1e6428';
+    g.fillRect(x,y,4,3); g.fillRect(x+1,y-1,2,1);
+    g.fillStyle='#3fbf4f'; g.fillRect(x+1,y,1,1);
+    if(prand(i+40)<0.3){ g.fillStyle='#7a4a1a'; g.fillRect(x+1,y+3,1,2); }
+  };
+  let li=0;
+  for(let x=bx0;x<=bx1;x+=6){ leaf(x,by0-2,li++); leaf(x,by1-1,li++); }
+  for(let y=by0;y<=by1;y+=6){ leaf(bx0-2,y,li++); leaf(bx1-1,y,li++); }
+  for(let k=0;k<7;k++){ // vines trailing down over the panel
+    const x=bx0+12+Math.floor(prand(k+55)*(bx1-bx0-28));
+    const len=6+Math.floor(prand(k+66)*15);
+    for(let d=0;d<len;d+=4) leaf(x+((d/4)%2?1:-1), by0+3+d, li++);
+  }
+  // pale triforce silhouette behind the letters
+  g.fillStyle='rgba(246,222,190,0.65)';
+  g.beginPath(); g.moveTo(128,44); g.lineTo(186,158); g.lineTo(70,158);
+  g.closePath(); g.fill();
+  g.strokeStyle='#f6debe'; g.lineWidth=3; g.stroke();
+  // the title
+  drawText(g,'THE NINE',128,56,'#f8d038',1,'center');
+  blockText(g,'LABYRINTHS',128,72,3,'#a04028','#401410');
+  // the hero's sword resting beneath, point to the west
+  const sy=140;
+  g.fillStyle='#401410'; g.fillRect(58,sy+4,116,1);        // shadow
+  g.fillStyle='#c8d8dc'; g.fillRect(56,sy,114,3);          // blade
+  g.fillStyle='#f0fbff'; g.fillRect(56,sy,114,1);          // edge light
+  g.beginPath(); g.moveTo(56,sy); g.lineTo(46,sy+1.5); g.lineTo(56,sy+3);
+  g.closePath(); g.fillStyle='#e8f4f8'; g.fill();          // tip
+  g.fillStyle='#3050c8'; g.fillRect(168,sy-4,5,11);        // crossguard
+  g.fillStyle='#88b0ff'; g.fillRect(168,sy-4,2,11);
+  for(let k=0;k<6;k++){ g.fillStyle=k%2?'#f0f0f8':'#3050c8'; g.fillRect(173+k*4,sy-1,4,5); }
+  g.fillStyle='#3050c8'; g.fillRect(197,sy-2,5,7);         // pommel
+  drawText(g,'A FAN-MADE HOMAGE',128,190,'#6a3830',1,'center');
+  drawText(g,'ORIGINAL ART AND CODE',128,199,'#6a3830',1,'center');
+  return c;
+}
 function drawTitle(){
-  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
-  ctx.drawImage(sprite('triforce'), 120, 40);
-  ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('THE NINE LABYRINTHS', 128, 90);
-  ctx.fillStyle='#3868f8';
-  ctx.fillText('LEVELS 1-'+maxLvl(), 128, 108);
-  ctx.fillStyle='#888'; ctx.font='8px monospace';
-  ctx.fillText('A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 128);
-  ctx.drawImage(sprite('link_down'), 120, 140);
-  ctx.fillStyle = (state.frame>>4)%2===0 ? '#f8f8f8':'#555';
-  ctx.font='10px monospace';
-  ctx.fillText('PRESS ENTER', 128, 190);
-  ctx.textAlign='left';
+  if(!titleBG) titleBG=renderTitleBG();
+  ctx.drawImage(titleBG,0,0);
+  if((state.frame%140)<36){ // glint travelling down the blade
+    const gx=58+((state.frame%140)*3);
+    if(gx<168){ ctx.fillStyle='#fff'; ctx.fillRect(gx,139,2,2); }
+  }
+  drawText(ctx,'PRESS ENTER',128,210,(state.frame>>4)%2===0?'#f8f8f8':'#6a3830',1,'center');
+  drawText(ctx,'LEVELS 1-'+maxLvl(),128,222,'#6a3830',1,'center');
 }
 function drawDead(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
-  ctx.fillStyle='#f8f8f8'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('YOU HAVE FALLEN', 128, 120);
-  ctx.font='8px monospace';
-  ctx.fillText('PRESS ENTER TO TRY AGAIN', 128, 140);
-  ctx.textAlign='left';
+  drawText(ctx, 'YOU HAVE FALLEN', 128, 106, '#f8f8f8', 2, 'center');
+  drawText(ctx, 'PRESS ENTER TO TRY AGAIN', 128, 133, '#f8f8f8', 1, 'center');
 }
 function drawLevelClear(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   ctx.drawImage(sprite('triforce'), 120, 56);
-  ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('LEVEL '+LVL+' - THE '+L.name+' - CLEAR!', 128, 100);
-  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
-  ctx.fillText('A FRAGMENT OF THE TRIFORCE IS YOURS.', 128, 122);
-  ctx.fillStyle=(state.frame>>4)%2===0?'#f8f8f8':'#555'; ctx.font='10px monospace';
-  ctx.fillText('PRESS ENTER FOR LEVEL '+(LVL+1), 128, 160);
+  const hl='LEVEL '+LVL+' - THE '+L.name+' - CLEAR!', hs=hl.length*12<=248?2:1;
+  drawText(ctx, hl, 128, 100-7*hs, '#f8d038', hs, 'center');
+  drawText(ctx, 'A FRAGMENT OF THE TRIFORCE IS YOURS.', 128, 115, '#f8f8f8', 1, 'center');
+  drawText(ctx, 'PRESS ENTER FOR LEVEL '+(LVL+1), 128, 153, (state.frame>>4)%2===0?'#f8f8f8':'#555', 1, 'center');
   ctx.drawImage(sprite('link_down'), 120, 178);
-  ctx.textAlign='left';
 }
 function drawWin(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
@@ -1826,15 +2157,31 @@ function drawWin(){
     ctx.fillStyle= i%2? '#f8d038':'#fff';
     ctx.fillRect((t*3+i*47)%256, (i*23+t)%232, 2, 2);
   }
-  ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('THE TRIFORCE IS WHOLE AGAIN!', 128, 130);
-  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
-  ctx.fillText('EVERY LABYRINTH IS CONQUERED.', 128, 150);
-  ctx.fillText('PRESS ENTER FOR TITLE', 128, 170);
+  drawText(ctx, 'THE TRIFORCE IS WHOLE AGAIN!', 128, 123, '#f8d038', 1, 'center');
+  drawText(ctx, 'EVERY LABYRINTH IS CONQUERED.', 128, 143, '#f8f8f8', 1, 'center');
+  drawText(ctx, 'PRESS ENTER FOR TITLE', 128, 163, '#f8f8f8', 1, 'center');
   ctx.drawImage(sprite('link_down'), 120, 185);
-  ctx.textAlign='left';
 }
 
+// GRAPHICS_IMPROVEMENT_11: starburst pop — cross-burst (frames 0-8) then drifting corner sparks (8-20)
+function drawDeathBurst(f){
+  const cx=f.x+8, cy=PLAY_Y+f.y+8, age=20-f.t;
+  if (age<=8){ // 4-arm cross: white core, yellow mid, orange tip, growing 1px/frame
+    const cols=['#f87800','#f8d038','#f8f8f8'];
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
+      for(let i=0;i<3;i++){
+        const d=age-i*2; if (d<1) continue;
+        ctx.fillStyle=cols[i];
+        ctx.fillRect(cx+dx*d-1, cy+dy*d-1, 2, 2);
+      }
+  } else { // corner sparks drift outward, decaying white -> yellow -> grey
+    const k=age-8, j=f.j||[0,0,0,0,0,0,0,0];
+    ctx.fillStyle = k<4 ? '#f8f8f8' : k<8 ? '#f8d038' : '#787878';
+    const r=4+k*1.1, cs=[[-1,-1],[1,-1],[-1,1],[1,1]];
+    for(let i=0;i<4;i++)
+      ctx.fillRect(cx+cs[i][0]*r+j[i*2]*k-1, cy+cs[i][1]*r+j[i*2+1]*k-1, 2, 2);
+  }
+}
 // ---------------- main loop ----------------
 function frame(){
   state.frame++;
@@ -1890,9 +2237,22 @@ function frame(){
       for(const b of bombObjs) drawSpriteAt('bomb', b.x-8, b.y-8);
     }
     for(const f of effects){
-      if (f.type==='boom'){
-        const r=(22-f.t)*1.6;
-        ctx.fillStyle=(f.t>>1)%2?'#f87800':'#f8d038';
+      if (f.delay>0) continue; // staggered boss effects not started yet
+      if (f.type==='flash'){ // enemy sprite drawn solid-white for the killing frame
+        const o=f.img.outlined||0;
+        ctx.drawImage(f.img, Math.round(f.x)-o, Math.round(f.y+PLAY_Y)-o);
+        continue;
+      }
+      if (f.type==='burst'){ drawDeathBurst(f); continue; }
+      if (f.type==='spark'){ // lingering boss spark drifting outward
+        const age=30-f.t;
+        ctx.fillStyle = f.t>20 ? '#f8f8f8' : f.t>10 ? '#f8d038' : '#787878';
+        ctx.fillRect(f.x+8+f.vx*age-1, PLAY_Y+f.y+8+f.vy*age-1, 2, 2);
+        continue;
+      }
+      if (f.type==='boom'){ // bomb ring; boss white-out reuses it at 1.5x radius
+        const r=((f.t0||22)-f.t)*1.6*(f.scale||1);
+        ctx.fillStyle=(f.t>>1)%2 ? (f.white?'#f8f8f8':'#f87800') : '#f8d038';
         ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r, 0, 7); ctx.fill();
         ctx.fillStyle='#fff';
         ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r*0.5, 0, 7); ctx.fill();
@@ -1920,7 +2280,7 @@ function frame(){
 function maxLvl(){ return Math.max(...Object.keys(LEVELS).map(Number)); }
 const GameAPI = {
   TILE, COLS, ROWS, DIRV, PAL, randDir, rectSolid, overlap, sfx, beep, toast,
-  drawSpriteAt, sprite, hurtPlayer, hurtEnemy, placeItem, ctx, PLAY_Y,
+  drawSpriteAt, sprite, drawText, hurtPlayer, hurtEnemy, placeItem, ctx, PLAY_Y,
   get player(){return player}, get enemies(){return enemies},
   get projectiles(){return projectiles}, get floorItems(){return floorItems},
   get state(){return state}, get LS(){return LS}, get LVL(){return LVL},
@@ -1935,6 +2295,15 @@ window.GameAPI = GameAPI;
 
 Music.initTrack();
 enterRoom(ENTRANCE);
+// debug boot: index.html?level=N&room=KEY skips the title into a specific room
+if (location.search.includes('room=')){
+  startGame();
+  const rk=new URLSearchParams(location.search).get('room');
+  if (R[rk]){
+    enterRoom(rk);
+    if (rk==='basement'){ player.x=BAS.ladderX-8; player.y=-6; player.dir='up'; player.climbing=true; }
+  }
+}
 requestAnimationFrame(frame);
 </script>
 <script src="levels/level4.js"></script>
