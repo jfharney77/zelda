@@ -75,6 +75,7 @@ function P(px, h, py){
   const z = zOf(py);
   return [ CAM.CX + CAM.F*(px-COLS*TILE/2)/z, CAM.HOR + CAM.F*(CAM.H-h)/z ];
 }
+let PROJ = P; // active projector: the room camera, or the basement's flat elevation
 function quad(a,b,c,d,color){
   ctx.fillStyle=color; ctx.beginPath();
   ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.lineTo(c[0],c[1]); ctx.lineTo(d[0],d[1]);
@@ -90,7 +91,7 @@ function shade(hex, f){ // multiply a #rrggbb by f
 // ---------------- palette (matches index.html) ----------------
 const PAL = { g:'#5ab038', f:'#fcbc8c', h:'#a05018', k:'#111111', w:'#f8f8f8',
   r:'#d83030', o:'#e07820', y:'#f8d038', b:'#4060c8', m:'#40a890', d:'#207040',
-  p:'#e8d8a0', u:'#8888c8' };
+  p:'#e8d8a0', u:'#8888c8', s:'#b0b0b0', t:'#606060' };
 // dungeon greens, tuned to the classic teal-green diorama look
 const GTOP='#4ec98b', GGROUT='#2c8a58', GSIDE='#12442c', GFRONT='#1a5c3a', GDARK='#071a10';
 
@@ -99,6 +100,8 @@ const SPR = {
 link_down:["......hhhh......",".....hhhhhh.....",".....hhhhhh.....",".....fkffkf.....",".....ffffff.....","......ffff......","....gggggggg....","...fgggggggg....","...fggggggggf...","....gggggggg....","....gggggggg....",".....gg..gg.....",".....hh..hh....."],
 link_up:["......hhhh......",".....hhhhhh.....",".....hhhhhh.....",".....hhhhhh.....",".....hhhhhh.....","......gggg......","....gggggggg....","...fgggggggg....","...fggggggggf...","....gggggggg....","....gggggggg....",".....gg..gg.....",".....hh..hh....."],
 link_side:["......hhhh......",".....hhhhhh.....",".....hhhhhh.....",".....ffffkf.....",".....ffffff.....","......ffff......",".....gggggg.....",".....gggggg.....",".....ggggggf....",".....gggggg.....",".....gggggg.....",".....gg.gg......",".....hh.hh......"],
+link_climb:["...f............","...f..hhhh......","...fhhhhhhh.....","....hhhhhhh.....",".....hhhhhh.....","....g.gggg......","....gggggggg....","....ggggggggf...","....ggggggggf...","....gggggggg....","....gggggggg....",".....gg..gg.....",".........hh....."],
+link_hold:["......ffff......",".....f....f.....","....f.hhhh.f....","....fhhhhhhf....",".....fkffkf.....",".....ffffff.....","....gggggggg....","....gggggggg....","....gggggggg....","....gggggggg....","....gggggggg....",".....gg..gg.....",".....hh..hh....."],
 keese0:["................","................",".b...........b..",".bb..kkkkk..bb..","..bbbkkkkkbbb...","...bbkkrkkbb....","....bkkkkkb.....",".....kk.kk......"],
 keese1:["................","................","................",".....kkkkk......",".bbbbkkkkkbbbb..","bbb..kkrkk..bbb.",".....kkkkk......",".....kk.kk......"],
 gel:["................","................","......kkkk......",".....kkkkkk.....","....kkukkukk....","....kkkkkkkk....","....kkkkkkkk....",".....k.kk.k....."],
@@ -257,6 +260,17 @@ function spawnRoom(key, fromSide){
   roomKey=key; const room=R[key];
   solids=buildSolids(key);
   enemies=[]; items=[];
+  if(room.tmpl==='basement'){ // side-view cellar: fixed cast, ladder-top entry
+    for(const bx of [5*TILE+8, 9.5*TILE+8])
+      enemies.push({t:'keese', x:bx, y:7.4*TILE, vx:Math.random()<0.5?-0.35:0.35, vy:0.15,
+                    ph:Math.random()*6.28, hp:1});
+    if(room.item && !gs.taken.has(key+'|'+room.item))
+      items.push({t:room.item, x:8.5*TILE, y:5*TILE}); // resting on the alcove ledge
+    player.x=2*TILE; player.y=-6; player.dir='up'; player.climbing=true;
+    basementBG=null; fade=14;
+    return;
+  }
+  player.climbing=false;
   const rng=mulberry32(hash(LVL+'|'+key));
   const openTiles=[];
   for(let ty=3;ty<=7;ty++)for(let tx=3;tx<=12;tx++) if(!solids[ty][tx]) openTiles.push([tx,ty]);
@@ -273,7 +287,7 @@ function spawnRoom(key, fromSide){
     }
   }
   if (room.item && !gs.taken.has(key+'|'+room.item))
-    items.push({t:room.item, x:8*TILE, y:room.tmpl==='basement'?5.5*TILE:4.5*TILE, hover:room.item!=='triforce'});
+    items.push({t:room.item, x:8*TILE, y:4.5*TILE, hover:room.item!=='triforce'});
   if (room.drop && !gs.taken.has(key+'|'+room.drop))
     items.push({t:room.drop==='bombs'?'bombs':room.drop, x:11.5*TILE, y:6.5*TILE, hover:true,
                 ghost:!gs.cleared.has(key)});
@@ -384,7 +398,9 @@ function onRoomMaybeCleared(){
 }
 function update(){
   frame++; if(fade>0) fade--; if(msgTimer>0) msgTimer--;
+  if(mode==='itemget' && ++itemT>=90){ mode='play'; itemGet=null; }
   if(mode!=='play') return;
+  if(roomKey==='basement'){ updateBasement(); return; }
   const SPD=1.4; let dx=0,dy=0;
   if(keys['arrowup']||keys['w']) dy-=SPD;
   if(keys['arrowdown']||keys['s']) dy+=SPD;
@@ -446,11 +462,9 @@ function update(){
     else if(player.x<-2 && R[nb.W]) spawnRoom(nb.W,'E');
     else if(player.x>COLS*TILE-14 && R[nb.E]) spawnRoom(nb.E,'W');
   }
-  // stairs down / back up
+  // stairs down (climbing back out happens at the top of the cellar ladder)
   if(room.tmpl==='stairs' && Math.abs(player.x+8-5.5*TILE)<7 && Math.abs(player.y+10-5.5*TILE)<7 && R.basement)
     spawnRoom('basement','stairs');
-  if(room.tmpl==='basement' && Math.abs(player.x+8-8*TILE)<8 && player.y+10>7.4*TILE)
-    { spawnRoom(L.stairsRoom,null); player.x=5*TILE-8; player.y=5*TILE; }
 
   // enemies wander (with a light homing instinct)
   for(const e of enemies){
@@ -524,12 +538,14 @@ function voxSprite(name,cx,py,opts){
   const at=(i,j)=>{ const jj=flip?w-1-j:j; const row=g[i]||''; return row[jj]&&row[jj]!=='.'?row[jj]:null; };
   const east = cx < COLS*TILE/2; // which extruded side faces the camera
   if(opts.alpha) ctx.globalAlpha=opts.alpha;
-  // shadow
-  const sw=w*0.4*s;
-  const c1=P(cx-sw,0,py-3),c2=P(cx+sw,0,py-3),c3=P(cx+sw,0,py+3),c4=P(cx-sw,0,py+3);
-  ctx.fillStyle='rgba(0,20,10,0.35)'; ctx.beginPath();
-  ctx.moveTo(c1[0],c1[1]);ctx.lineTo(c2[0],c2[1]);ctx.lineTo(c3[0],c3[1]);ctx.lineTo(c4[0],c4[1]);
-  ctx.closePath();ctx.fill();
+  // shadow (skippable, e.g. sprites billboarded against the basement wall)
+  if(!opts.noShadow){
+    const sw=w*0.4*s, sh=opts.shadowH||0;
+    const c1=PROJ(cx-sw,sh,py-3),c2=PROJ(cx+sw,sh,py-3),c3=PROJ(cx+sw,sh,py+3),c4=PROJ(cx-sw,sh,py+3);
+    ctx.fillStyle='rgba(0,20,10,0.35)'; ctx.beginPath();
+    ctx.moveTo(c1[0],c1[1]);ctx.lineTo(c2[0],c2[1]);ctx.lineTo(c3[0],c3[1]);ctx.lineTo(c4[0],c4[1]);
+    ctx.closePath();ctx.fill();
+  }
   for(let i=0;i<hh;i++)for(let j=0;j<w;j++){
     const ch=at(i,j); if(!ch) continue;
     const col=PAL[ch]||'#f0f;';
@@ -537,11 +553,11 @@ function voxSprite(name,cx,py,opts){
     const h1=(hh-i)*s+lift, h0=h1-s;
     if(east ? at(i,j+1)===null : at(i,j-1)===null){        // exposed side
       const xs = east?x1:x0;
-      quad(P(xs,h1,py),P(xs,h1,py-d),P(xs,h0,py-d),P(xs,h0,py), shade(col,0.55));
+      quad(PROJ(xs,h1,py),PROJ(xs,h1,py-d),PROJ(xs,h0,py-d),PROJ(xs,h0,py), shade(col,0.55));
     }
     if(at(i-1,j)===null)                                    // exposed top
-      quad(P(x0,h1,py),P(x1,h1,py),P(x1,h1,py-d),P(x0,h1,py-d), shade(col,1.35));
-    quad(P(x0,h1,py),P(x1,h1,py),P(x1,h0,py),P(x0,h0,py), col);   // front
+      quad(PROJ(x0,h1,py),PROJ(x1,h1,py),PROJ(x1,h1,py-d),PROJ(x0,h1,py-d), shade(col,1.35));
+    quad(PROJ(x0,h1,py),PROJ(x1,h1,py),PROJ(x1,h0,py),PROJ(x0,h0,py), col);   // front
   }
   if(opts.alpha) ctx.globalAlpha=1;
 }
@@ -557,11 +573,197 @@ function doorTintAt(tx,ty){
   return null;
 }
 
+// ---------------- side-view basement (BASEMENT_SPEC.md) ----------------
+// The cellar turns the camera sideways: the room becomes a voxel relief of
+// brick masonry facing the viewer. Player coords stay in 2D room pixels;
+// "feet" = player.y+13, rendered at height h = 176 - feet against the wall.
+const BAS = {
+  ladderX: 2*TILE+8, ladder2X: 11*TILE+8,
+  corridorFeet: 9*TILE, ledgeFeet: 5*TILE,
+  corridorX0: 2*TILE, corridorX1: 13*TILE,
+  ledgeX0: 5*TILE, ledgeX1: 11*TILE,
+  alcove:   {x0:5, y0:2, x1:11, y1:4},
+  corridor: {x0:2, y0:7, x1:13, y1:8},
+  BRICK:110, HOLLOW:94, ENT:110,   // depth planes (bigger py = nearer)
+};
+// flat elevation projector: straight-on like the reference shot, with a few
+// pixels of parallax per depth unit so the relief and voxel sprites still pop
+const BK={ k:1.5, ox:(W-256*1.5)/2, oy:36, px:0.35, py:0.45 };
+function PB(px,h,py){
+  const d=py-BAS.BRICK;
+  return [ BK.ox+px*BK.k + d*BK.px, BK.oy+(176-h)*BK.k + d*BK.py ];
+}
+let basementBG=null, itemGet=null, itemT=0;
+function renderBasementWall(){
+  const c=document.createElement('canvas'); c.width=W; c.height=H;
+  const g=c.getContext('2d');
+  const Q=(a,b,cc,d,col)=>{ g.fillStyle=col; g.beginPath();
+    g.moveTo(a[0],a[1]); g.lineTo(b[0],b[1]); g.lineTo(cc[0],cc[1]); g.lineTo(d[0],d[1]);
+    g.closePath(); g.fill(); };
+  const B=BAS.BRICK, HB=BAS.HOLLOW;
+  // mortar backdrop, then running-bond brick courses (8x4 world px)
+  Q(PB(0,176,B),PB(256,176,B),PB(256,0,B),PB(0,0,B),'#4a4a4a');
+  for(let hy=0; hy<176; hy+=4){
+    const off=(hy/4)%2?4:0;
+    for(let bx=-8; bx<264; bx+=8){
+      const x0=Math.max(0,bx+off+0.5), x1=Math.min(256,bx+off+7.5);
+      if(x1<=x0) continue;
+      const col = ((bx+off)+hy*3.7)%29<2 ? '#8a8a8a' : PAL.s;
+      Q(PB(x0,hy+3.5,B),PB(x1,hy+3.5,B),PB(x1,hy+0.5,B),PB(x0,hy+0.5,B),col);
+    }
+  }
+  // hollows: flat black recesses with inset reveal strips (reference-style)
+  const sx=x=>BK.ox+x*BK.k, sy=h=>BK.oy+(176-h)*BK.k;
+  for(const hol of [BAS.alcove,BAS.corridor]){
+    const x0=hol.x0*TILE, x1=(hol.x1+1)*TILE;
+    const hT=176-hol.y0*TILE, hB=176-(hol.y1+1)*TILE;
+    const X0=sx(x0), X1=sx(x1), YT=sy(hT), YB=sy(hB);
+    g.fillStyle='#000'; g.fillRect(X0,YT,X1-X0,YB-YT);
+    g.fillStyle='#202020'; g.fillRect(X0,YT,X1-X0,3);          // head shadow
+    g.fillStyle='#3a3a3a'; g.fillRect(X0,YT,3,YB-YT);          // jambs
+    g.fillRect(X1-3,YT,3,YB-YT);
+    g.fillStyle='#787878'; g.fillRect(X0,YB-4,X1-X0,4);        // sill (standing floor)
+  }
+  const ladder=(x,hTop,hBot)=>{ const LP=BAS.BRICK+4;
+    Q(PB(x+3,hTop,LP),PB(x+5,hTop,LP),PB(x+5,hBot,LP),PB(x+3,hBot,LP),PAL.w);
+    Q(PB(x+11,hTop,LP),PB(x+13,hTop,LP),PB(x+13,hBot,LP),PB(x+11,hBot,LP),PAL.w);
+    for(let h=hBot+2; h<hTop; h+=4)
+      Q(PB(x+3,h+2,LP),PB(x+13,h+2,LP),PB(x+13,h,LP),PB(x+3,h,LP),PAL.s);
+  };
+  ladder(2*TILE, 176, 176-BAS.corridorFeet);                 // tall: ceiling to corridor floor
+  ladder(11*TILE, 176-BAS.ledgeFeet, 176-BAS.corridorFeet);  // short: ledge to corridor
+  return c;
+}
+function updateBasement(){
+  if(player.inv>0) player.inv--;
+  const feet=()=>player.y+13, cx=()=>player.x+8, hFeet=()=>176-feet();
+  const up=keys['arrowup']||keys['w'], down=keys['arrowdown']||keys['s'];
+  const left=keys['arrowleft']||keys['a'], right=keys['arrowright']||keys['d'];
+  const onCorridor=Math.abs(feet()-BAS.corridorFeet)<0.5, onLedge=Math.abs(feet()-BAS.ledgeFeet)<0.5;
+  player.climbing=!onCorridor&&!onLedge;
+  // sword: floor lanes only, horizontal only, never mid-climb
+  if(player.atk>0) player.atk--;
+  else if((keys['z']||keys[' '])&&!player._ah&&!player.climbing&&(player.dir==='left'||player.dir==='right')){
+    player.atk=14; player._hitset=new Set(); sfx.sword();
+  }
+  player._ah=!!(keys['z']||keys[' ']);
+  const sp=1.2;
+  if(player.atk<=8){
+    if(up||down){
+      const dy=up?-sp:sp; let ladX=null;
+      if(Math.abs(cx()-BAS.ladderX)<=4) ladX=BAS.ladderX;
+      else if(Math.abs(cx()-BAS.ladder2X)<=4 && feet()+dy>=BAS.ledgeFeet-1 && feet()+dy<=BAS.corridorFeet)
+        ladX=BAS.ladder2X;
+      if(ladX!==null){
+        player.x+=Math.max(-1.5,Math.min(1.5,ladX-cx()));   // auto-snap to the rails
+        let nf=feet()+dy;
+        if(ladX===BAS.ladder2X) nf=Math.max(BAS.ledgeFeet,Math.min(BAS.corridorFeet,nf));
+        else nf=Math.min(BAS.corridorFeet,nf);              // tall ladder open at the top
+        player.y=nf-13; player.dir='up'; player.stepDist=(player.stepDist||0)+sp;
+        player.moving=true;
+      }
+    } else if(left||right){
+      const dx=left?-sp:sp;
+      if(onCorridor||onLedge){
+        const x0=onCorridor?BAS.corridorX0:BAS.ledgeX0, x1=onCorridor?BAS.corridorX1:BAS.ledgeX1;
+        player.x=Math.max(x0,Math.min(x1,player.x+dx));
+        player.dir=dx<0?'left':'right'; player.stepDist=(player.stepDist||0)+sp;
+        player.moving=true;
+      }
+    } else player.moving=false;
+  }
+  // deliberately climbing off the top returns to the stairs room
+  if(feet()<4 && up){
+    spawnRoom(L.stairsRoom,null); player.x=5*TILE-8; player.y=5*TILE; player.climbing=false;
+    return;
+  }
+  // ledge pickup -> item-get ceremony
+  for(const it of [...items]){
+    if(onLedge && Math.abs(cx()-it.x)<10){
+      items.splice(items.indexOf(it),1);
+      gs.taken.add(roomKey+'|'+it.t);
+      sfx.item(); toast('YOU GOT THE '+niceName(it.t));
+      mode='itemget'; itemGet=it.t; itemT=0;
+      return;
+    }
+  }
+  // keese flutter inside the corridor hollow (e.y doubles as flight height)
+  for(const e of enemies){
+    if(e.flash>0) e.flash--;
+    e.x+=e.vx; e.y+=e.vy;
+    const x0=BAS.corridor.x0*TILE+6, x1=(BAS.corridor.x1+1)*TILE-6;
+    const y0=BAS.corridor.y0*TILE-2, y1=BAS.corridor.y1*TILE+6;
+    if(e.x<x0||e.x>x1){ e.vx*=-1; e.x=Math.max(x0,Math.min(x1,e.x)); }
+    if(e.y<y0||e.y>y1){ e.vy*=-1; e.y=Math.max(y0,Math.min(y1,e.y)); }
+    if(Math.random()<0.01){ const a=Math.random()*6.28; e.vx=Math.cos(a)*0.4; e.vy=Math.sin(a)*0.2; }
+  }
+  // sword hits (horizontal reach, matched by height band)
+  if(player.atk>4&&player._hitset){
+    const dir=player.dir==='left'?-1:1;
+    for(const e of [...enemies]){
+      if(player._hitset.has(e)) continue;
+      const dxs=(e.x-cx())*dir, hk=176-e.y-8;
+      if(dxs>2&&dxs<24&&Math.abs(hk-(hFeet()+7))<10){
+        player._hitset.add(e); e.hp--; e.flash=10; sfx.hit();
+        if(e.hp<=0) enemies.splice(enemies.indexOf(e),1);
+      }
+    }
+  }
+  // contact damage
+  if(player.inv<=0) for(const e of enemies){
+    const hk=176-e.y-8;
+    if(Math.abs(e.x-cx())<9 && hk>hFeet()-4 && hk<hFeet()+15){
+      player.hp-=1; player.inv=60; sfx.hurt();
+      if(player.hp<=0){ player.hp=0; mode='dead'; sfx.die(); }
+      break;
+    }
+  }
+}
+function renderBasementScene(){
+  if(!basementBG) basementBG=renderBasementWall();
+  ctx.drawImage(basementBG,0,0);
+  PROJ=PB; try{ renderBasementActors(); } finally { PROJ=P; }
+}
+function renderBasementActors(){
+  const EP=BAS.ENT;
+  for(const it of items){
+    const nm = SPR[it.t] ? it.t : (IDEFS[it.t]&&IDEFS[it.t].sprite&&SPR[IDEFS[it.t].sprite]) ? IDEFS[it.t].sprite : 'key';
+    voxSprite(nm, it.x, EP, {lift:176-BAS.ledgeFeet, noShadow:true});
+  }
+  for(const e of enemies){
+    if(e.flash>0 && (frame>>1)%2===0) continue;
+    const nm=Math.floor(frame/12)%2?'keese1':'keese0';
+    voxSprite(nm, e.x, EP, {lift:176-e.y-8+Math.sin(frame/14+(e.ph||0))*2, noShadow:true});
+  }
+  // player
+  if(player.inv>0 && (frame>>2)%2===0 && mode==='play') return;
+  const lift=176-(player.y+13);
+  if(mode==='itemget'){
+    voxSprite('link_hold', player.x+8, EP, {lift, noShadow:true});
+    const nm = SPR[itemGet] ? itemGet : (IDEFS[itemGet]&&IDEFS[itemGet].sprite) || 'key';
+    voxSprite(nm, player.x+8, EP, {lift:lift+15+((frame>>3)%2), noShadow:true});
+    return;
+  }
+  if(player.climbing){
+    voxSprite('link_climb', player.x+8, EP,
+      {lift, flip:Math.floor((player.stepDist||0)/8)%2===1, noShadow:true});
+    return;
+  }
+  const name = player.dir==='up'?'link_up':player.dir==='down'?'link_down':'link_side';
+  voxSprite(name, player.x+8, EP, {lift, flip:player.dir==='left', noShadow:true});
+  if(player.atk>0){ // horizontal stab
+    const ext=player.atk>10?9:15, dir=player.dir==='left'?-1:1;
+    const sx=player.x+8+dir*6, sh=lift+6;
+    quad(PB(sx,sh+1.5,EP),PB(sx+dir*ext,sh+1.5,EP),PB(sx+dir*ext,sh-1.5,EP),PB(sx,sh-1.5,EP),'#e8e8f8');
+  }
+}
+
 function render(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,W,H);
   const room=R[roomKey];
+  if(room.tmpl==='basement'){ renderBasementScene(); renderChrome(); return; }
   const isPerim=(tx,ty)=> tx<2||tx>=COLS-2||ty<2||ty>=ROWS-2;
-  const isBasePerim=(tx,ty)=> room.tmpl==='basement' ? (tx<3||tx>=COLS-3||ty<3||ty>=ROWS-3) : isPerim(tx,ty);
+  const isBasePerim=(tx,ty)=> isPerim(tx,ty);
 
   const entities=[];    // {py, draw()}
   for(const e of enemies) entities.push(entFor(e));
@@ -583,7 +785,6 @@ function render(){
       for(let k=1;k<4;k++){ const a=P(5*TILE+k*3,0,5*TILE+16-k*3.5),b=P(6*TILE-k*3,0,5*TILE+16-k*3.5);
         ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke(); }
     }
-    if(room.tmpl==='basement'&&ty===7) drawFloorTile(8,7,'#c8f0d8',true); // glowing exit tile
     // 2) raised cubes of this row, outside-in so inner faces overwrite
     const cubes=[];
     for(let tx=0;tx<COLS;tx++){
@@ -616,7 +817,9 @@ function render(){
   }
   const lateEnts=entities.filter(e=>Math.floor(e.py/TILE)>=ROWS-3).sort((a,b)=>a.py-b.py);
   for(const e of lateEnts) e.draw();
-
+  renderChrome();
+}
+function renderChrome(){
   // title + labels
   ctx.textAlign='center'; ctx.fillStyle='#f8f8f8'; ctx.font='bold 16px monospace';
   ctx.fillText('T H E   N I N E   L A B Y R I N T H S', W/2, 26);

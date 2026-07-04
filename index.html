@@ -32,6 +32,12 @@ window.addEventListener('resize', fit); fit();
 
 const TILE=16, COLS=16, ROWS=11, HUD_H=56, PLAY_Y=HUD_H;
 
+// GRAPHICS_IMPROVEMENT_12: hit-stop & screen shake (consts allow A/B toggling)
+const HITSTOP=true, SHAKE=true;
+let stopT=0, shakeT=0, shakeMag=0;
+function hitStop(n){ if (HITSTOP) stopT=Math.min(12, Math.max(stopT, n)); } // never stacks past 12
+function shake(t,mag){ if (!SHAKE) return; shakeT=Math.max(shakeT,t); shakeMag=Math.min(3, Math.max(shakeMag,mag)); }
+
 // ---------------- palette ----------------
 const PAL = {
   g:'#5ab038', // tunic green
@@ -962,6 +968,7 @@ function swordRect(){
 function hurtPlayer(dmg, srcx){
   if (player.inv>0 || player.dead) return;
   player.hp -= dmg; player.inv=60; sfx.hurt();
+  hitStop(4); shake(6,1);
   // knockback
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
@@ -1041,6 +1048,7 @@ function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
     if (e.dir===opp[player.dir]){ e.inv=12; sfx.hit(); return false; } // shield blocks frontal hits
   }
   e.hp-=dmg; e.inv=20; sfx.hit();
+  if (src==='sword'||src==='beam') hitStop(3);
   if (e.hp>0 && (src==='sword'||src==='beam')) applyKnockback(e);
   if (e.hp<=0){
     const flashImg = killFlashSprite(e); // capture impact frame before the enemy is gone
@@ -1057,6 +1065,8 @@ function hurtEnemy(e, dmg, src){ // src: 'sword' | 'beam' | 'boomer' | 'bomb'
     const bossDown = e.type==='aquamentus' || e.type==='dodongo' ||
       (e.type==='manhead' && !enemies.some(x=>x.type==='manhead')) ||
       (edef && edef.boss && !enemies.some(x=>isBossType(x.type)));
+    hitStop(bossDown ? 12 : 5);
+    if (bossDown) shake(20,3); // fires as the death-burst sequence starts
     spawnDeathBurst(e, flashImg, bossDown || e.w>20); // visuals only — game state below is untouched
     if (bossDown){
       LS.bossDead=true; sfx.item();
@@ -1576,6 +1586,7 @@ function updateProjectiles(){
     if (b.fuse<=0){
       bombObjs.splice(bombObjs.indexOf(b),1);
       effects.push({type:'boom', x:b.x-8, y:b.y-8, t:22});
+      shake(10,2);
       beep(90,0.3,'sawtooth',0.2,-40);
       for(const e of [...enemies]){
         const ex=e.x+e.w/2, ey=e.y+e.h/2;
@@ -1722,6 +1733,14 @@ function drawSpriteAt(name, x, y, flip, palSwap){
   const o=s.outlined||0; // compensate outline padding: logical position unchanged
   ctx.drawImage(s, Math.round(x)-o, Math.round(y+PLAY_Y)-o);
 }
+// GRAPHICS_IMPROVEMENT_13: elliptical drop shadow under airborne entities (draw before the sprite)
+function drawShadow(cx, groundY, w){
+  w=Math.round(w);
+  const x=Math.round(cx-w/2), y=Math.round(groundY)+PLAY_Y;
+  ctx.fillStyle='rgba(0,0,0,0.35)';
+  ctx.fillRect(x, y, w, 1);
+  if (w>12) ctx.fillRect(x+2, y+1, w-4, 1);
+}
 function drawSword(){
   if (player.atk<=0) return;
   // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
@@ -1813,14 +1832,14 @@ function drawEnemy(e){
   const hurt = e.inv>0 && (state.frame>>1)%2===0;
   const hs = hurt ? 'hurtW' : null; // white flash instead of invisibility
   switch(e.type){
-    case 'keese': drawSpriteAt(fl?'keese0':'keese1', e.x, e.y, false, hs); break;
-    case 'gel': drawSpriteAt('gel', e.x, e.y + (e.hop>0? -2:0), false, hs); break;
+    case 'keese': drawShadow(e.x+7, e.y+16, 10); drawSpriteAt(fl?'keese0':'keese1', e.x, e.y, false, hs); break;
+    case 'gel': if (e.hop>0) drawShadow(e.x+6, e.y+12, 8); drawSpriteAt('gel', e.x, e.y + (e.hop>0? -2:0), false, hs); break;
     case 'stalfos': drawSpriteAt('stalfos', e.x, e.y, fl, hs); break;
     case 'goriya': drawSpriteAt('goriya', e.x, e.y, e.dir==='left', hs); break;
     case 'wallmaster': if(e.phase==='crawl') drawSpriteAt('wallmaster', e.x, e.y, player.x<e.x, hs); break;
     case 'aquamentus': drawSpriteAt('aquamentus', e.x, e.y, false, hs); break;
     case 'rope': drawSpriteAt('rope', e.x, e.y, e.dir==='left', hs); break;
-    case 'zol': drawSpriteAt('zol', e.x, e.y + (e.hop>0?-2:0), false, hs); break;
+    case 'zol': if (e.hop>0) drawShadow(e.x+7, e.y+14, 10); drawSpriteAt('zol', e.x, e.y + (e.hop>0?-2:0), false, hs); break;
     case 'darknut': drawSpriteAt('darknut', e.x, e.y, e.dir==='left', hs); break;
     case 'bubble': drawSpriteAt('bubble', e.x, e.y, (state.frame>>2)%2===0, hs); break;
     case 'dodongo': drawSpriteAt('dodongo', e.x, e.y, e.dir==='right', hs); break;
@@ -1862,6 +1881,7 @@ function drawProjectile(p){
     ctx.fillStyle='#c0e8ff'; ctx.fillRect(p.x-1, y-1, 4, 4);
     ctx.fillStyle='#5ab038'; ctx.fillRect(p.x, y, 2, 2);
   } else if (p.type==='eboomer'){
+    drawShadow(p.x, p.y+7, 4); // GRAPHICS_IMPROVEMENT_13: aerial projectile shadow
     ctx.save(); ctx.translate(p.x, y); ctx.rotate(p.t*0.4);
     ctx.drawImage(sprite('boomerang'), -8, -8); ctx.restore();
   } else { // plugin projectile: white spark
@@ -2198,10 +2218,13 @@ function frame(){
   if (state.mode==='win'){ drawWin(); requestAnimationFrame(frame); return; }
 
   if (state.mode==='play'){
-    updatePlayer();
-    if (state.mode==='play'){ // player update may trigger scroll/death
-      updateEnemies();
-      updateProjectiles();
+    if (stopT>0){ stopT--; } // hit-stop: freeze all updates, still draw the held frame
+    else {
+      updatePlayer();
+      if (state.mode==='play'){ // player update may trigger scroll/death
+        updateEnemies();
+        updateProjectiles();
+      }
     }
   }
   if (state.mode==='scroll') updateScroll();
@@ -2209,6 +2232,15 @@ function frame(){
 
   // ---- draw ----
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  // screen shake: jitter the playfield composite only (HUD stays rock-solid)
+  let shX=0, shY=0;
+  if (shakeT>0){
+    shakeT--;
+    const m=Math.min(3, shakeMag);
+    shX=Math.round((Math.random()*2-1)*m); shY=Math.round((Math.random()*2-1)*m);
+    if (shakeT<=0) shakeMag=0;
+  }
+  ctx.save(); ctx.translate(shX, shY);
   const bgPhase=(state.frame>>4)%2; // two-phase ambient background animation
   if (state.mode==='scroll' && scroll){
     const D=32, p=scroll.t/D;
@@ -2234,7 +2266,7 @@ function frame(){
         ctx.rotate(boomerangObj.spin*0.35);
         ctx.drawImage(sprite(player.magBoomer?'boomerang_m':'boomerang'), -8, -8); ctx.restore();
       }
-      for(const b of bombObjs) drawSpriteAt('bomb', b.x-8, b.y-8);
+      for(const b of bombObjs){ drawShadow(b.x, b.y+8, 10); drawSpriteAt('bomb', b.x-8, b.y-8); }
     }
     for(const f of effects){
       if (f.delay>0) continue; // staggered boss effects not started yet
@@ -2267,6 +2299,7 @@ function frame(){
     }
     drawPlayer();
   }
+  ctx.restore(); // end screen-shake translate
   drawHUD();
   if (state.mode==='dying' && state.deathT>100){ // alpha ramp to black under the poof
     ctx.fillStyle='rgba(0,0,0,'+Math.min(1,(state.deathT-100)/40)+')';
