@@ -990,7 +990,11 @@ function oldmanEnts(){
 const qs=new URLSearchParams(location.search);
 const q=parseInt(qs.get('level'),10);
 setLevel(LEVELS[q]?q:1);
-if(qs.get('room') && R[qs.get('room')]) spawnRoom(qs.get('room'),null);
+if(qs.get('room') && R[qs.get('room')]){
+  spawnRoom(qs.get('room'),null);
+  const br=qs.get('breach'); // debug: &breach=S pre-blows a secret wall
+  if(br && doorKind(roomKey,br)==='secret'){ gs.bombed.add(lockId(roomKey,br)); spawnRoom(roomKey,null); }
+}
 if(qs.get('f')) for(let i=0,n=+qs.get('f');i<n;i++) update(); // debug: pre-advance frames
 (function loop(){ update(); render(); requestAnimationFrame(loop); })();
 </script>

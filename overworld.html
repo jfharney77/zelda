@@ -7,7 +7,7 @@
   html,body{margin:0;padding:0;background:#000;height:100%;}
   body{display:flex;align-items:center;justify-content:center;flex-direction:column;}
   canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#000;}
-  #note{color:#777;font:12px monospace;margin-top:8px;text-align:center;}
+  #note{color:#787878;font:12px monospace;margin-top:8px;text-align:center;}
 </style>
 </head>
 <body>
@@ -15,8 +15,9 @@
 <div id="note">
   Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; M: music on/off &nbsp; Enter: start<br>
   Original fan homage — overworld. Step into a dungeon mouth to enter a labyrinth.<br>
-  <a href="dungeon3d.html" style="color:#4ec98b">Explore the labyrinths in 3D &rarr;</a>
+  <a href="dungeon3d.html" style="color:#58f898">Explore the labyrinths in 3D &rarr;</a>
 </div>
+<script src="nespal.js"></script>
 <script src="overworld/tiles.js"></script>
 <script src="overworld/enemies.js"></script>
 <script src="overworld/row0.js"></script>
@@ -52,9 +53,9 @@ function shake(t,mag){ if (!SHAKE) return; shakeT=Math.max(shakeT,t); shakeMag=M
 
 // ---------------- palette + Link sprites (identical to the dungeon game) ----------------
 const PAL = {
-  g:'#5ab038', f:'#fcbc8c', h:'#a05018', k:'#111111', w:'#f8f8f8',
-  r:'#d83030', o:'#e07820', y:'#f8d038', b:'#4060c8', m:'#40a890',
-  d:'#207040', p:'#e8d8a0', u:'#8888c8',
+  g:'#58d854', f:'#f0d0b0', h:'#881400', k:'#000000', w:'#f8f8f8',
+  r:'#f83800', o:'#e45c10', y:'#f8b800', b:'#4428bc', m:'#008888',
+  d:'#007800', p:'#fce0a8', u:'#9878f8',
 };
 const SPR = {
 link_down:[
@@ -309,10 +310,10 @@ spear_v:[ // vertical spear, head up (mirrored in code for down)
 
 // render palette-char rows to cached canvases (with flip + palette-swap variants)
 const PAL_SWAPS = {
-  hurtR: { g:'#d83030' },                          // tunic -> red
-  hurtO: { g:'#e07820' },                          // tunic -> orange
+  hurtR: { g:'#f83800' },                          // tunic -> red
+  hurtO: { g:'#e45c10' },                          // tunic -> orange
   hurtW: Object.fromEntries(Object.keys(PAL).filter(c=>c!=='k').map(c=>[c,'#f8f8f8'])), // all non-black -> white
-  heartEmpty: { r:'#401010' },                     // spent heart container
+  heartEmpty: { r:'#503000' },                     // spent heart container
 };
 const sprCache = {};
 function rowsToCanvas(rows, flip, palSwap, outline){
@@ -330,7 +331,7 @@ function rowsToCanvas(rows, flip, palSwap, outline){
   for (let y=0;y<h;y++) for (let x=0;x<rows[y].length;x++){
     const ch = rows[y][x];
     if (ch==='.'||ch===' ') continue;
-    g.fillStyle = pal[ch]||'#f0f';
+    g.fillStyle = pal[ch]||'#d800cc';
     g.fillRect((flip? w-1-x : x)+off, y+off, 1, 1);
   }
   c.outlined = off;
@@ -343,7 +344,7 @@ function sprite(name, flip, palSwap){
 }
 const eSprCache = {};
 // low-contrast enemies vs tan/rock terrain get a 1px outline; zora reads fine on water
-const OUTLINES = { tektite:'#111', peahat:'#111', leever:'#111' };
+const OUTLINES = { tektite:'#000000', peahat:'#000000', leever:'#000000' };
 function enemySprite(type, fi, flip, palSwap){
   const k = type+'|'+fi+(flip?'|f':'')+(palSwap?'|'+palSwap:'');
   if (!eSprCache[k]){
@@ -416,7 +417,7 @@ function tileChar(scr, tx, ty){
   return scr.map[ty][tx] || 'R';
 }
 function tileDef(ch){
-  return (window.OW_TILES && window.OW_TILES[ch]) || {solid:true, draw(g,x,y){ g.fillStyle='#f0f'; g.fillRect(x,y,16,16); }};
+  return (window.OW_TILES && window.OW_TILES[ch]) || {solid:true, draw(g,x,y){ g.fillStyle='#d800cc'; g.fillRect(x,y,16,16); }};
 }
 const WALK_OVER = new Set(['D','C']); // walkable special tiles
 
@@ -684,7 +685,7 @@ function updatePlayer(){
   for(const it of [...floorItems]){
     if (overlap(pbox,{x:it.x,y:it.y,w:12,h:12})){
       if (it.type==='heart'){ player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart(); }
-      else if (it.type==='bombs'){ player.bombs=Math.min(8, player.bombs+2); sfx.key(); toast('BOMBS REPLENISHED'); }
+      else if (it.type==='bombs'){ player.bombs=Math.min(8, player.bombs+2); sfx.heart(); toast('BOMBS REPLENISHED'); }
       floorItems.splice(floorItems.indexOf(it),1);
     }
   }
@@ -923,7 +924,7 @@ function drawSword(){
   // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
   const ext = player.atk>=11 ? 4 : player.atk>=7 ? 10 : player.atk>=3 ? 13 : 8;
   const px=player.x, py=player.y+PLAY_Y;
-  const blade='#c0c0d8', edge='#e8e8f8', hilt='#a05018';
+  const blade='#bcbcbc', edge='#f8f8f8', hilt='#881400';
   if (player.atk>=12){ // two-frame 45-degree windup arc from the hand before the blade snaps cardinal
     const a={up:[12,-2,2,-2],down:[8,13,2,2],left:[0,5,-2,-2],right:[14,5,2,-2]}[player.dir];
     ctx.fillStyle=blade;
@@ -1013,7 +1014,7 @@ function drawEnemy(e){
 function drawDeathBurst(f){
   const cx=f.x+8, cy=PLAY_Y+f.y+8, age=20-f.t;
   if (age<=8){ // 4-arm cross: white core, yellow mid, orange tip, growing 1px/frame
-    const cols=['#f87800','#f8d038','#f8f8f8'];
+    const cols=['#e45c10','#f8b800','#f8f8f8'];
     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
       for(let i=0;i<3;i++){
         const d=age-i*2; if (d<1) continue;
@@ -1022,7 +1023,7 @@ function drawDeathBurst(f){
       }
   } else { // corner sparks drift outward, decaying white -> yellow -> grey
     const k=age-8, j=f.j||[0,0,0,0,0,0,0,0];
-    ctx.fillStyle = k<4 ? '#f8f8f8' : k<8 ? '#f8d038' : '#787878';
+    ctx.fillStyle = k<4 ? '#f8f8f8' : k<8 ? '#f8b800' : '#787878';
     const r=4+k*1.1, cs=[[-1,-1],[1,-1],[-1,1],[1,1]];
     for(let i=0;i<4;i++)
       ctx.fillRect(cx+cs[i][0]*r+j[i*2]*k-1, cy+cs[i][1]*r+j[i*2+1]*k-1, 2, 2);
@@ -1030,7 +1031,7 @@ function drawDeathBurst(f){
 }
 function drawBeamSplit(f){ // beam wall impact: two 3px chevrons fly perpendicular to travel, fading
   const age=6-f.t, px=-f.uy, py=f.ux;
-  ctx.fillStyle = f.t>4?'#f8f8f8': f.t>2?'#8888c8':'#5ab038';
+  ctx.fillStyle = f.t>4?'#f8f8f8': f.t>2?'#9878f8':'#58d854';
   for(const sgn of [1,-1]){
     const cx=Math.round(f.x+px*sgn*(2+age*1.5)), cy=Math.round(PLAY_Y+f.y+py*sgn*(2+age*1.5));
     ctx.fillRect(cx, cy, 1, 1); // chevron tip (outermost pixel)
@@ -1043,7 +1044,7 @@ function drawProjectile(p){
   if (p.type==='fireball'){
     if ((state.frame>>1)%2){ // trailing ember lags 3px behind the velocity vector
       const m=Math.hypot(p.vx,p.vy)||1;
-      ctx.fillStyle='#f87800';
+      ctx.fillStyle='#e45c10';
       ctx.fillRect(Math.round(p.x-p.vx/m*3)-1, Math.round(y-p.vy/m*3)-1, 2, 2);
     }
     ctx.fillStyle = (state.frame>>2)%2? '#f83800':'#f8b800';
@@ -1059,7 +1060,7 @@ function drawProjectile(p){
     }
     // trailing split-shimmer: two 1px sparks alternating sides each frame
     const s=(state.frame%2)?2:-2, sx=-uy, sy=ux;
-    ctx.fillStyle=(state.frame%2)?'#f8f8f8':'#8888c8';
+    ctx.fillStyle=(state.frame%2)?'#f8f8f8':'#9878f8';
     ctx.fillRect(cx-ux*5+sx*s, cy-uy*5+sy*s, 1, 1);
     ctx.fillRect(cx-ux*7-sx*s, cy-uy*7-sy*s, 1, 1);
   } else if (p.type==='rock'){
@@ -1166,7 +1167,7 @@ const MAP_ORIGIN={x:16,y:16}, MCW=4, MCH=4;
 function bezel(x,y,w,h){
   ctx.fillStyle='#787878';
   ctx.fillRect(x-2,y-2,w+4,2); ctx.fillRect(x-2,y-2,2,h+4);
-  ctx.fillStyle='#303030';
+  ctx.fillStyle='#503000';
   ctx.fillRect(x,y+h,w+2,2); ctx.fillRect(x+w,y,2,h);
 }
 // HUD hearts from the actual heart sprite (8x6, cols 1-8 of a 16-wide canvas)
@@ -1178,33 +1179,33 @@ function drawHeart(x,y,st){ // st: 'full' | 'half' | 'empty'
 }
 function boxItem(x,y,label,item){
   // raised-panel bezel (frame occupies x..x+23, same footprint as the dungeon game)
-  ctx.fillStyle='#202020'; ctx.fillRect(x+2,y+2,19,19);
+  ctx.fillStyle='#000000'; ctx.fillRect(x+2,y+2,19,19);
   bezel(x+2,y+2,19,19);
   ctx.fillStyle='#000'; ctx.fillRect(x+4,y+4,15,15); // 2px inset shadow behind the item
   drawText(ctx, label, x+9, y-8, '#f8f8f8');
   if (item==='sword'){
-    ctx.fillStyle='#c0c0d8';
+    ctx.fillStyle='#bcbcbc';
     ctx.fillRect(x+10, y+4, 3, 12);
-    ctx.fillStyle='#a05018'; ctx.fillRect(x+7, y+14, 9, 3); ctx.fillRect(x+10, y+16, 3, 4);
+    ctx.fillStyle='#881400'; ctx.fillRect(x+7, y+14, 9, 3); ctx.fillRect(x+10, y+16, 3, 4);
   }
 }
 function drawHUD(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,HUD_H);
   // minimap (left) — grey backing + raised-panel bezel
-  ctx.fillStyle='#101010'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, WORLD_W*MCW+4, WORLD_H*MCH+4);
+  ctx.fillStyle='#000000'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, WORLD_W*MCW+4, WORLD_H*MCH+4);
   bezel(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, WORLD_W*MCW+4, WORLD_H*MCH+4);
   for(let r=0;r<WORLD_H;r++)for(let c=0;c<WORLD_W;c++){
     const scr=screenAt(c,r); if (!scr) continue;
     const visited = state.visited.has(c+','+r);
-    ctx.fillStyle = visited ? '#3868f8' : '#20348c';
+    ctx.fillStyle = visited ? '#6888fc' : '#4428bc';
     ctx.fillRect(MAP_ORIGIN.x+c*MCW, MAP_ORIGIN.y+r*MCH, MCW-1, MCH-1);
     if (scr.dungeon && visited){ // gold pip: a found dungeon mouth
-      ctx.fillStyle='#f8d038';
+      ctx.fillStyle='#f8b800';
       ctx.fillRect(MAP_ORIGIN.x+c*MCW+1, MAP_ORIGIN.y+r*MCH+1, 1, 1);
     }
   }
   if ((state.frame>>3)%2===0){
-    ctx.fillStyle='#80f880';
+    ctx.fillStyle='#58f898';
     ctx.fillRect(MAP_ORIGIN.x+state.sc*MCW, MAP_ORIGIN.y+state.sr*MCH, MCW-1, MCH-1);
   }
   drawText(ctx, 'OVERWORLD', MAP_ORIGIN.x, 3, '#f8f8f8');
@@ -1221,7 +1222,7 @@ function drawHUD(){
   }
   if (state.msgTimer>0){
     const tw=String(state.msg).length*6;
-    ctx.fillStyle='#111'; ctx.fillRect(Math.round(128-tw/2)-2, HUD_H-14, tw+4, 9);
+    ctx.fillStyle='#000000'; ctx.fillRect(Math.round(128-tw/2)-2, HUD_H-14, tw+4, 9);
     drawText(ctx, state.msg, 128, HUD_H-13, '#f8f8f8', 1, 'center');
   }
 }
@@ -1234,23 +1235,23 @@ function drawHUD(){
 const PLQ={x:58,y:16,w:140,h:44};
 function drawLogoPlaque(g){
   const {x,y,w,h}=PLQ, cx=x+w/2;
-  g.fillStyle='#181008'; g.fillRect(x-2,y-2,w+4,h+4);                       // rim
-  g.fillStyle='#3a2814'; g.fillRect(x,y,w,h);                               // slab
-  g.fillStyle='#5c3f1e'; g.fillRect(x,y,w,2); g.fillRect(x,y,2,h);          // bevel light
-  g.fillStyle='#1e120a'; g.fillRect(x,y+h-2,w,2); g.fillRect(x+w-2,y,2,h);  // bevel dark
-  drawText(g,'THE FIRST',cx+1,y+6,'#6a3808',2,'center');                    // chisel shadow
-  drawText(g,'THE FIRST',cx,y+5,'#f8d038',2,'center');
-  drawText(g,'LABYRINTHS',cx+1,y+24,'#6a3808',2,'center');
-  drawText(g,'LABYRINTHS',cx,y+23,'#f8d038',2,'center');
+  g.fillStyle='#000000'; g.fillRect(x-2,y-2,w+4,h+4);                       // rim
+  g.fillStyle='#503000'; g.fillRect(x,y,w,h);                               // slab
+  g.fillStyle='#503000'; g.fillRect(x,y,w,2); g.fillRect(x,y,2,h);          // bevel light
+  g.fillStyle='#000000'; g.fillRect(x,y+h-2,w,2); g.fillRect(x+w-2,y,2,h);  // bevel dark
+  drawText(g,'THE FIRST',cx+1,y+6,'#503000',2,'center');                    // chisel shadow
+  drawText(g,'THE FIRST',cx,y+5,'#f8b800',2,'center');
+  drawText(g,'LABYRINTHS',cx+1,y+24,'#503000',2,'center');
+  drawText(g,'LABYRINTHS',cx,y+23,'#f8b800',2,'center');
   const tx=cx-50;                          // stem of the T in 'THE': sword through it
-  g.fillStyle='#f8d038'; g.fillRect(tx-1,y-6,4,2);                          // pommel
-  g.fillStyle='#3050c8'; g.fillRect(tx,y-5,2,4); g.fillRect(tx-3,y-1,8,2);  // grip+guard
-  g.fillStyle='#c8d8dc'; g.fillRect(tx,y+1,2,21);                           // blade
-  g.fillStyle='#f0fbff'; g.fillRect(tx,y+1,1,21); g.fillRect(tx,y+22,1,1);  // edge+tip
+  g.fillStyle='#f8b800'; g.fillRect(tx-1,y-6,4,2);                          // pommel
+  g.fillStyle='#4428bc'; g.fillRect(tx,y-5,2,4); g.fillRect(tx-3,y-1,8,2);  // grip+guard
+  g.fillStyle='#b8f8d8'; g.fillRect(tx,y+1,2,21);                           // blade
+  g.fillStyle='#f8f8f8'; g.fillRect(tx,y+1,1,21); g.fillRect(tx,y+22,1,1);  // edge+tip
 }
 function logoShimmer(g,f){ // attract glint: 8-frame diagonal sweep every ~240 frames
   const t=f%240; if(t>=8) return;
-  g.fillStyle='#fff';
+  g.fillStyle='#fcfcfc';
   for(let i=0;i<PLQ.h;i++){
     const gx=PLQ.x-PLQ.h+(t+1)*23-i;
     if(gx>=PLQ.x && gx<PLQ.x+PLQ.w) g.fillRect(gx,PLQ.y+i,1,1);
@@ -1264,9 +1265,9 @@ function drawTitle(){
   drawLogoPlaque(ctx);
   logoShimmer(ctx,state.frame);
   drawText(ctx, 'HYRULE OF THE FIRST LABYRINTHS', 128, 72, '#f8f8f8', 1, 'center');
-  drawText(ctx, 'PRESS ENTER', 128, 178, (state.frame>>4)%2===0 ? '#f8f8f8':'#555', 1, 'center');
+  drawText(ctx, 'PRESS ENTER', 128, 178, (state.frame>>4)%2===0 ? '#f8f8f8':'#787878', 1, 'center');
   ctx.drawImage(sprite('link_down'), 120, 200); // standing on the falls bridge
-  drawText(ctx, 'A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 222, '#888', 1, 'center');
+  drawText(ctx, 'A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 222, '#7c7c7c', 1, 'center');
   if(state.titleFade>0){ state.titleFade--; // 30-frame black->scene ramp
     ctx.fillStyle='rgba(0,0,0,'+(state.titleFade/30)+')'; ctx.fillRect(0,0,256,232); }
 }
@@ -1348,7 +1349,7 @@ function frame(){
     ctx.drawImage(screenBG(scroll.fromSc, scroll.fromSr, phase), ox, PLAY_Y+oy);
     ctx.drawImage(screenBG(scroll.toSc, scroll.toSr, phase), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
   } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
-    ctx.fillStyle='#600000'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
+    ctx.fillStyle='#881400'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
   } else if (state.mode==='cave' || state.mode==='caveout'){
     // GRAPHICS_IMPROVEMENT_18: cave interior — old-man room dressing reused:
     // black room, two flickering flames flanking the hint, Link at bottom-center
@@ -1382,14 +1383,14 @@ function frame(){
       if (f.type==='burst'){ drawDeathBurst(f); continue; }
       if (f.type==='boom'){ // bomb blast ring
         const r=(22-f.t)*1.6;
-        ctx.fillStyle=(f.t>>1)%2?'#f87800':'#f8d038';
+        ctx.fillStyle=(f.t>>1)%2?'#e45c10':'#f8b800';
         ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r, 0, 7); ctx.fill();
-        ctx.fillStyle='#fff';
+        ctx.fillStyle='#fcfcfc';
         ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r*0.5, 0, 7); ctx.fill();
         continue;
       }
       if (f.type==='beamsplit'){ drawBeamSplit(f); continue; }
-      ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8d038';
+      ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8b800';
       const r=16-f.t;
       ctx.fillRect(f.x+8-r/2, PLAY_Y+f.y+8-r/2, 2, 2);
       ctx.fillRect(f.x+8+r/2, PLAY_Y+f.y+8-r/2, 2, 2);
@@ -1419,6 +1420,19 @@ function frame(){
 }
 Music.init();
 enterScreen(START_SC, START_SR);
+// debug boot: overworld.html?screen=SC,SR jumps into a screen; &bombed=1 pre-cracks its secret
+if ((location.search||'').includes('screen=')){
+  const q=new URLSearchParams(location.search||''), scr=(q.get('screen')||'').split(',').map(Number);
+  if (screenAt(scr[0],scr[1])){
+    startGame();
+    state.sc=scr[0]; state.sr=scr[1];
+    if (q.get('bombed') && OW_SECRETS[scr[0]+','+scr[1]]){
+      const sp=OW_SECRETS[scr[0]+','+scr[1]];
+      state.owBombed.add(scr[0]+','+scr[1]+','+sp.tx+','+sp.ty);
+    }
+    enterScreen(scr[0],scr[1]);
+  }
+}
 requestAnimationFrame(frame);
 </script>
 </body>

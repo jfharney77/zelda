@@ -7,7 +7,7 @@
   html,body{margin:0;padding:0;background:#000;height:100%;}
   body{display:flex;align-items:center;justify-content:center;flex-direction:column;}
   canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#000;}
-  #note{color:#777;font:12px monospace;margin-top:8px;text-align:center;}
+  #note{color:#787878;font:12px monospace;margin-top:8px;text-align:center;}
 </style>
 </head>
 <body>
@@ -15,8 +15,9 @@
 <div id="note">
   Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; X: boomerang &nbsp; C: bomb &nbsp; M: music on/off &nbsp; Enter: start<br>
   Original fan homage inspired by the classic first labyrinth. All pixel art drawn from scratch.<br>
-  <a href="dungeon3d.html" style="color:#4ec98b">Explore the labyrinths in 3D &rarr;</a>
+  <a href="dungeon3d.html" style="color:#58f898">Explore the labyrinths in 3D &rarr;</a>
 </div>
+<script src="nespal.js"></script>
 <script>
 "use strict";
 // ============================================================
@@ -40,22 +41,22 @@ function shake(t,mag){ if (!SHAKE) return; shakeT=Math.max(shakeT,t); shakeMag=M
 
 // ---------------- palette ----------------
 const PAL = {
-  g:'#5ab038', // tunic green
-  f:'#fcbc8c', // skin
-  h:'#a05018', // hair / boots / wood
-  k:'#111111', // black
+  g:'#58d854', // tunic green
+  f:'#f0d0b0', // skin
+  h:'#881400', // hair / boots / wood
+  k:'#000000', // black
   w:'#f8f8f8', // white / bone
-  r:'#d83030', // red
-  o:'#e07820', // orange (robe / goriya)
-  y:'#f8d038', // yellow / gold
-  b:'#4060c8', // blue (keese wings, map)
-  m:'#40a890', // wallmaster teal
-  d:'#207040', // aquamentus dark green
-  D:'#30a860', // zol body (brightened vs 'd' to read on the navy floor)
-  p:'#e8d8a0', // paper / sand
-  u:'#8888c8', // pale blue (gel highlight)
-  s:'#b0b0b0', // stone light (basement bricks)
-  t:'#606060', // stone dark / mortar
+  r:'#f83800', // red
+  o:'#e45c10', // orange (robe / goriya)
+  y:'#f8b800', // yellow / gold
+  b:'#4428bc', // blue (keese wings, map)
+  m:'#008888', // wallmaster teal
+  d:'#007800', // aquamentus dark green
+  D:'#00a844', // zol body (brightened vs 'd' to read on the navy floor)
+  p:'#fce0a8', // paper / sand (p37 — next-nearest; nearest #f0d0b0 would collide with skin 'f')
+  u:'#9878f8', // pale blue (gel highlight)
+  s:'#bcbcbc', // stone light (basement bricks)
+  t:'#787878', // stone dark / mortar
 };
 
 // ---------------- sprites (original pixel art) ----------------
@@ -574,11 +575,11 @@ SPR.aquamentus=[
 
 // render sprites to offscreen canvases (cached, with flip + palette-swap variants)
 const PAL_SWAPS = {
-  hurtR: { g:'#d83030' },                          // tunic -> red
-  hurtO: { g:'#e07820' },                          // tunic -> orange
+  hurtR: { g:'#f83800' },                          // tunic -> red
+  hurtO: { g:'#e45c10' },                          // tunic -> orange
   hurtW: Object.fromEntries(Object.keys(PAL).filter(c=>c!=='k').map(c=>[c,'#f8f8f8'])), // all non-black -> white
-  heartEmpty: { r:'#401010' },                     // spent heart container
-  cursA: { r:'#f85878' }, cursB: { r:'#c02848' },  // file-select cursor blink
+  heartEmpty: { r:'#503000' },                     // spent heart container
+  cursA: { r:'#f85898' }, cursB: { r:'#e40058' },  // file-select cursor blink
 };
 const sprCache = {};
 // low-contrast sprites get a 1px outline (zol uses a brightened palette instead)
@@ -601,7 +602,7 @@ function sprite(name, flip, palSwap){
   for (let y=0;y<h;y++) for (let x=0;x<rows[y].length;x++){
     const ch = rows[y][x];
     if (ch==='.'||ch===' ') continue;
-    g.fillStyle = pal[ch]||'#f0f';
+    g.fillStyle = pal[ch]||'#d800cc';
     g.fillRect((flip? w-1-x : x)+off, y+off, 1, 1);
   }
   c.outlined = off;
@@ -742,8 +743,8 @@ const LEVELS = {
    'basement':{name:'basement', tmpl:'basement', enemies:[], item:'bow'},
   }},
  2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null,
-  theme:{ wall:'#20a080', wallDark:'#0a4030', wallLight:'#48c8a4',
-          block:'#188868', floor:'#04241c', grid:'#083028' },
+  theme:{ wall:'#008888', wallDark:'#004058', wallLight:'#58f898',
+          block:'#008888', floor:'#000000', grid:'#004058' },
   rooms:{
    '2,5':{name:'entrance', tmpl:'plain',  enemies:[]},
    '1,5':{name:'horn-s',   tmpl:'blocks', enemies:['rope','rope','rope'], drop:'key'},
@@ -758,8 +759,8 @@ const LEVELS = {
    '2,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
   }},
  3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3',
-  theme:{ wall:'#c85820', wallDark:'#581c08', wallLight:'#e88040',
-          block:'#a04018', floor:'#200c08', grid:'#2c1410' },
+  theme:{ wall:'#e45c10', wallDark:'#503000', wallLight:'#fca044',
+          block:'#a81000', floor:'#000000', grid:'#503000' },
   rooms:{
    '3,5':{name:'entrance', tmpl:'plain',  enemies:[]},
    '2,5':{name:'hook-s',   tmpl:'blocks', enemies:['zol','zol','zol','zol'], drop:'key'},
@@ -1785,8 +1786,8 @@ function updateScroll(){
 
 // ---------------- rendering ----------------
 // Per-dungeon color theme (see levels/API.md). Levels without a `theme` use this.
-const DEFAULT_THEME={ wall:'#2038ec', wallDark:'#0c1878', wallLight:'#4a5cff',
-                      block:'#3048f0', floor:'#0c0c2c', grid:'#101040' };
+const DEFAULT_THEME={ wall:'#0058f8', wallDark:'#0000bc', wallLight:'#6844fc',
+                      block:'#0058f8', floor:'#000000', grid:'#004058' };
 // ---------------- side-view basement (BASEMENT_SPEC.md) ----------------
 // The cellar is an elevation view: brick wall, black hollows, ladder lanes.
 // All coordinates are the usual room pixels; "feet" = sprite bottom (y+13).
@@ -1813,7 +1814,7 @@ function renderBasementBG(){
   for(let cy=0; cy<ROWS*TILE; cy+=4){
     const off=(cy/4)%2 ? 4 : 0;
     for(let bx=-8; bx<COLS*TILE; bx+=8){
-      g.fillStyle = ((bx+off)/1 + cy*3.7)%29 < 2 ? '#8a8a8a' : PAL.s;
+      g.fillStyle = ((bx+off)/1 + cy*3.7)%29 < 2 ? '#7c7c7c' : PAL.s;
       g.fillRect(bx+off+1, cy+1, 7, 3);
     }
   }
@@ -1858,7 +1859,7 @@ function renderRoomBG(key, phase){
   // stairs tile
   if (room.tmpl==='stairs'){
     g.fillStyle='#000'; g.fillRect(5*TILE,5*TILE,TILE,TILE);
-    g.fillStyle='#666';
+    g.fillStyle='#787878';
     for(let i=0;i<4;i++) g.fillRect(5*TILE, 5*TILE+i*4, TILE-i*4, 3);
   }
   // bombed breaches: jagged black rims instead of the clean doorway frame
@@ -1899,13 +1900,13 @@ function roomBG(key, phase){
 function drawDoors(g, key, ox, oy){
   for(const d of doorRects(key)){
     if (d.st==='locked'){
-      g.fillStyle='#c8a000'; g.fillRect(ox+d.x, oy+d.y, d.w, d.h);
-      g.fillStyle='#806000';
+      g.fillStyle='#ac7c00'; g.fillRect(ox+d.x, oy+d.y, d.w, d.h);
+      g.fillStyle='#ac7c00';
       g.fillRect(ox+d.x+d.w/2-2, oy+d.y+d.h/2-3, 4, 6); // keyhole
-      g.fillStyle='#f8d038'; g.fillRect(ox+d.x+1, oy+d.y+1, d.w-2, 2);
+      g.fillStyle='#f8b800'; g.fillRect(ox+d.x+1, oy+d.y+1, d.w-2, 2);
     } else { // shut
-      g.fillStyle='#585858'; g.fillRect(ox+d.x, oy+d.y, d.w, d.h);
-      g.fillStyle='#303030'; g.fillRect(ox+d.x+2, oy+d.y+2, d.w-4, d.h-4);
+      g.fillStyle='#787878'; g.fillRect(ox+d.x, oy+d.y, d.w, d.h);
+      g.fillStyle='#503000'; g.fillRect(ox+d.x+2, oy+d.y+2, d.w-4, d.h-4);
     }
   }
 }
@@ -1928,7 +1929,7 @@ function drawSword(){
   // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
   const ext = player.atk>=11 ? 4 : player.atk>=7 ? 10 : player.atk>=3 ? 13 : 8;
   const px=player.x, py=player.y+PLAY_Y;
-  const blade='#c0c0d8', edge='#e8e8f8', hilt='#a05018';
+  const blade='#bcbcbc', edge='#f8f8f8', hilt='#881400';
   if (player.atk>=12){ // two-frame 45-degree windup arc from the hand before the blade snaps cardinal
     const a={up:[12,-2,2,-2],down:[8,13,2,2],left:[0,5,-2,-2],right:[14,5,2,-2]}[player.dir];
     ctx.fillStyle=blade;
@@ -1981,7 +1982,7 @@ function drawPlayer(){
     const alias={magboomerang:'boomerang_m', heartcontainer:'heartbig'};
     const def=ITEM_DEFS[state.itemGet];
     drawSpriteAt((def && def.sprite) || alias[state.itemGet] || state.itemGet, ix, iy);
-    ctx.fillStyle='#fff'; // sparkle pixels orbiting the item (triforce-style flicker)
+    ctx.fillStyle='#fcfcfc'; // sparkle pixels orbiting the item (triforce-style flicker)
     for(let i=0;i<4;i++){
       if ((state.frame>>3)%2===i%2) continue;
       const a=state.frame*0.06 + i*Math.PI/2;
@@ -2043,7 +2044,7 @@ function drawItem(it){
   const bob = Math.sin(state.frame*0.08)*1.5;
   if (it.type==='triforce'){
     if ((state.frame>>3)%2===0){ // sparkle
-      ctx.fillStyle='#fff'; ctx.fillRect(it.x-4+Math.random()*24, PLAY_Y+it.y-4+Math.random()*20, 2,2);
+      ctx.fillStyle='#fcfcfc'; ctx.fillRect(it.x-4+Math.random()*24, PLAY_Y+it.y-4+Math.random()*20, 2,2);
     }
     drawSpriteAt('triforce', it.x, it.y+bob);
   }
@@ -2056,7 +2057,7 @@ function drawItem(it){
 }
 function drawBeamSplit(f){ // beam wall impact: two 3px chevrons fly perpendicular to travel, fading
   const age=6-f.t, px=-f.uy, py=f.ux;
-  ctx.fillStyle = f.t>4?'#f8f8f8': f.t>2?'#8888c8':'#5ab038';
+  ctx.fillStyle = f.t>4?'#f8f8f8': f.t>2?'#9878f8':'#58d854';
   for(const sgn of [1,-1]){
     const cx=Math.round(f.x+px*sgn*(2+age*1.5)), cy=Math.round(PLAY_Y+f.y+py*sgn*(2+age*1.5));
     ctx.fillRect(cx, cy, 1, 1); // chevron tip (outermost pixel)
@@ -2069,7 +2070,7 @@ function drawProjectile(p){
   if (p.type==='fireball'){
     if ((state.frame>>1)%2){ // trailing ember lags 3px behind the velocity vector
       const m=Math.hypot(p.vx,p.vy)||1;
-      ctx.fillStyle='#f87800';
+      ctx.fillStyle='#e45c10';
       ctx.fillRect(Math.round(p.x-p.vx/m*3)-1, Math.round(y-p.vy/m*3)-1, 2, 2);
     }
     ctx.fillStyle = (state.frame>>2)%2? '#f83800':'#f8b800';
@@ -2085,7 +2086,7 @@ function drawProjectile(p){
     }
     // trailing split-shimmer: two 1px sparks alternating sides each frame
     const s=(state.frame%2)?2:-2, sx=-uy, sy=ux;
-    ctx.fillStyle=(state.frame%2)?'#f8f8f8':'#8888c8';
+    ctx.fillStyle=(state.frame%2)?'#f8f8f8':'#9878f8';
     ctx.fillRect(cx-ux*5+sx*s, cy-uy*5+sy*s, 1, 1);
     ctx.fillRect(cx-ux*7-sx*s, cy-uy*7-sy*s, 1, 1);
   } else if (p.type==='eboomer'){
@@ -2093,7 +2094,7 @@ function drawProjectile(p){
     ctx.save(); ctx.translate(p.x, y); ctx.rotate(p.t*0.4);
     ctx.drawImage(sprite('boomerang'), -8, -8); ctx.restore();
   } else { // plugin projectile: white spark
-    ctx.fillStyle=(state.frame>>2)%2?'#fff':'#a0c0ff';
+    ctx.fillStyle=(state.frame>>2)%2?'#fcfcfc':'#b8b8f8';
     ctx.fillRect(p.x-1, y-1, 3, 3);
   }
 }
@@ -2196,7 +2197,7 @@ const MAP_ORIGIN={x:16,y:12}, MCW=8, MCH=6;
 function bezel(x,y,w,h){
   ctx.fillStyle='#787878';
   ctx.fillRect(x-2,y-2,w+4,2); ctx.fillRect(x-2,y-2,2,h+4);
-  ctx.fillStyle='#303030';
+  ctx.fillStyle='#503000';
   ctx.fillRect(x,y+h,w+2,2); ctx.fillRect(x+w,y,2,h);
 }
 // HUD hearts from the actual heart sprite (8x6, cols 1-8 of a 16-wide canvas)
@@ -2210,14 +2211,14 @@ function cursorHeart(x,y){ ctx.drawImage(sprite('heart',false,(state.frame>>3)%2
 function drawHUD(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,HUD_H);
   // minimap (grey backing + raised-panel bezel)
-  ctx.fillStyle='#101010'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, 6*MCW+4, 6*MCH+4);
+  ctx.fillStyle='#000000'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, 6*MCW+4, 6*MCH+4);
   bezel(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, 6*MCW+4, 6*MCH+4);
   for(let r=0;r<6;r++)for(let c=0;c<6;c++){
     const k=c+','+r; if(!R[k]) continue;
     if ((R[k].secretN||R[k].secretE) && !LS.visited.has(k)) continue; // secrets stay off the map
     const show = LS.hasMap || LS.visited.has(k);
     if (!show) continue;
-    ctx.fillStyle = LS.visited.has(k) ? '#3868f8' : '#20348c';
+    ctx.fillStyle = LS.visited.has(k) ? '#6888fc' : '#4428bc';
     ctx.fillRect(MAP_ORIGIN.x+c*MCW, MAP_ORIGIN.y+r*MCH, MCW-1, MCH-1);
   }
   // compass: triforce room blinks red
@@ -2230,7 +2231,7 @@ function drawHUD(){
   if (state.room!=='basement'){
     const [c,r]=state.room.split(',').map(Number);
     if ((state.frame>>3)%2===0){
-      ctx.fillStyle='#80f880';
+      ctx.fillStyle='#58f898';
       ctx.fillRect(MAP_ORIGIN.x+c*MCW+2, MAP_ORIGIN.y+r*MCH+1, 3, 3);
     }
   }
@@ -2256,20 +2257,20 @@ function drawHUD(){
   }
   if (state.msgTimer>0){
     const tw=String(state.msg).length*6;
-    ctx.fillStyle='#111'; ctx.fillRect(Math.round(128-tw/2)-2, HUD_H-10, tw+4, 9);
+    ctx.fillStyle='#000000'; ctx.fillRect(Math.round(128-tw/2)-2, HUD_H-10, tw+4, 9);
     drawText(ctx, state.msg, 128, HUD_H-9, '#f8f8f8', 1, 'center');
   }
 }
 function boxItem(x,y,label,item){
   // raised-panel bezel (frame occupies x..x+23, matching the old strokeRect footprint)
-  ctx.fillStyle='#202020'; ctx.fillRect(x+2,y+2,19,19);
+  ctx.fillStyle='#000000'; ctx.fillRect(x+2,y+2,19,19);
   bezel(x+2,y+2,19,19);
   ctx.fillStyle='#000'; ctx.fillRect(x+4,y+4,15,15); // 2px inset shadow behind the item
   drawText(ctx, label, x+9, y-8, '#f8f8f8');
   if (item==='sword'){
-    ctx.fillStyle = player.swordDisabled>0 ? '#555' : '#c0c0d8';
+    ctx.fillStyle = player.swordDisabled>0 ? '#787878' : '#bcbcbc';
     ctx.fillRect(x+10, y+4, 3, 12);
-    ctx.fillStyle='#a05018'; ctx.fillRect(x+7, y+14, 9, 3); ctx.fillRect(x+10, y+16, 3, 4);
+    ctx.fillStyle='#881400'; ctx.fillRect(x+7, y+14, 9, 3); ctx.fillRect(x+10, y+16, 3, 4);
   } else if (item==='boomerang'){
     ctx.drawImage(sprite(player.magBoomer?'boomerang_m':'boomerang'), x+3, y+3);
   }
@@ -2283,23 +2284,23 @@ function boxItem(x,y,label,item){
 const PLQ={x:58,y:16,w:140,h:44};
 function drawLogoPlaque(g){
   const {x,y,w,h}=PLQ, cx=x+w/2;
-  g.fillStyle='#181008'; g.fillRect(x-2,y-2,w+4,h+4);                       // rim
-  g.fillStyle='#3a2814'; g.fillRect(x,y,w,h);                               // slab
-  g.fillStyle='#5c3f1e'; g.fillRect(x,y,w,2); g.fillRect(x,y,2,h);          // bevel light
-  g.fillStyle='#1e120a'; g.fillRect(x,y+h-2,w,2); g.fillRect(x+w-2,y,2,h);  // bevel dark
-  drawText(g,'THE FIRST',cx+1,y+6,'#6a3808',2,'center');                    // chisel shadow
-  drawText(g,'THE FIRST',cx,y+5,'#f8d038',2,'center');
-  drawText(g,'LABYRINTHS',cx+1,y+24,'#6a3808',2,'center');
-  drawText(g,'LABYRINTHS',cx,y+23,'#f8d038',2,'center');
+  g.fillStyle='#000000'; g.fillRect(x-2,y-2,w+4,h+4);                       // rim
+  g.fillStyle='#503000'; g.fillRect(x,y,w,h);                               // slab
+  g.fillStyle='#503000'; g.fillRect(x,y,w,2); g.fillRect(x,y,2,h);          // bevel light
+  g.fillStyle='#000000'; g.fillRect(x,y+h-2,w,2); g.fillRect(x+w-2,y,2,h);  // bevel dark
+  drawText(g,'THE FIRST',cx+1,y+6,'#503000',2,'center');                    // chisel shadow
+  drawText(g,'THE FIRST',cx,y+5,'#f8b800',2,'center');
+  drawText(g,'LABYRINTHS',cx+1,y+24,'#503000',2,'center');
+  drawText(g,'LABYRINTHS',cx,y+23,'#f8b800',2,'center');
   const tx=cx-50;                          // stem of the T in 'THE': sword through it
-  g.fillStyle='#f8d038'; g.fillRect(tx-1,y-6,4,2);                          // pommel
-  g.fillStyle='#3050c8'; g.fillRect(tx,y-5,2,4); g.fillRect(tx-3,y-1,8,2);  // grip+guard
-  g.fillStyle='#c8d8dc'; g.fillRect(tx,y+1,2,21);                           // blade
-  g.fillStyle='#f0fbff'; g.fillRect(tx,y+1,1,21); g.fillRect(tx,y+22,1,1);  // edge+tip
+  g.fillStyle='#f8b800'; g.fillRect(tx-1,y-6,4,2);                          // pommel
+  g.fillStyle='#4428bc'; g.fillRect(tx,y-5,2,4); g.fillRect(tx-3,y-1,8,2);  // grip+guard
+  g.fillStyle='#b8f8d8'; g.fillRect(tx,y+1,2,21);                           // blade
+  g.fillStyle='#f8f8f8'; g.fillRect(tx,y+1,1,21); g.fillRect(tx,y+22,1,1);  // edge+tip
 }
 function logoShimmer(g,f){ // attract glint: 8-frame diagonal sweep every ~240 frames
   const t=f%240; if(t>=8) return;
-  g.fillStyle='#fff';
+  g.fillStyle='#fcfcfc';
   for(let i=0;i<PLQ.h;i++){
     const gx=PLQ.x-PLQ.h+(t+1)*23-i;
     if(gx>=PLQ.x && gx<PLQ.x+PLQ.w) g.fillRect(gx,PLQ.y+i,1,1);
@@ -2313,10 +2314,10 @@ function drawTitle(){
   drawLogoPlaque(ctx);
   logoShimmer(ctx,state.frame);
   drawText(ctx,'EAGLE - MOON - MANJI',128,72,'#f8f8f8',1,'center');
-  drawText(ctx,'LEVELS 1-'+maxLvl(),128,84,'#888',1,'center');
-  drawText(ctx,'PRESS ENTER',128,166,(state.frame>>4)%2===0?'#f8f8f8':'#555',1,'center');
+  drawText(ctx,'LEVELS 1-'+maxLvl(),128,84,'#7c7c7c',1,'center');
+  drawText(ctx,'PRESS ENTER',128,166,(state.frame>>4)%2===0?'#f8f8f8':'#787878',1,'center');
   ctx.drawImage(sprite('link_down'),120,184); // standing on the entrance-room floor
-  drawText(ctx,'A FAN-MADE HOMAGE - ORIGINAL ART AND CODE',128,222,'#888',1,'center');
+  drawText(ctx,'A FAN-MADE HOMAGE - ORIGINAL ART AND CODE',128,222,'#7c7c7c',1,'center');
   if(state.titleFade>0){ state.titleFade--; // 30-frame black->scene ramp
     ctx.fillStyle='rgba(0,0,0,'+(state.titleFade/30)+')'; ctx.fillRect(0,0,256,232); }
 }
@@ -2324,7 +2325,7 @@ function drawTitle(){
 function drawSaveFrame(title, titleColor){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   drawText(ctx, title, 128, 16, titleColor||'#f8f8f8', 1, 'center');
-  ctx.strokeStyle='#3868f8'; ctx.lineWidth=2;
+  ctx.strokeStyle='#6888fc'; ctx.lineWidth=2;
   ctx.strokeRect(24,42,208,168);
 }
 function drawSlotRows(cursorRow, showCursor){
@@ -2337,7 +2338,7 @@ function drawSlotRows(cursorRow, showCursor){
     ctx.drawImage(sprite('link_down'), 40, y);
     if (s){
       drawText(ctx, s.name, 66, y, '#f8f8f8', 1, 'left');
-      drawText(ctx, 'LEVEL-'+(s.lvl||1), 66, y+9, '#8890a0', 1, 'left');
+      drawText(ctx, 'LEVEL-'+(s.lvl||1), 66, y+9, '#7c7c7c', 1, 'left');
       const hearts=((s.p&&s.p.maxhp)||6)/2;
       for(let h=0;h<hearts;h++)
         drawHeart(145+(h%6)*10, y+(h<6?1:10), 'full');
@@ -2353,7 +2354,7 @@ function drawFileSelect(){
   drawText(ctx,'REGISTER YOUR NAME',66,166,'#f8f8f8',1,'left');
   drawText(ctx,'ELIMINATION MODE',66,182,'#f8f8f8',1,'left');
   if (fs.row>=3) cursorHeart(51, 165+(fs.row-3)*16);
-  drawText(ctx,'ARROWS: MOVE   ENTER: CHOOSE',128,220,'#6a7080',1,'center');
+  drawText(ctx,'ARROWS: MOVE   ENTER: CHOOSE',128,220,'#787878',1,'center');
 }
 function drawRegister(){
   drawSaveFrame('- REGISTER YOUR NAME -');
@@ -2363,15 +2364,15 @@ function drawRegister(){
   drawText(ctx, fs.regName+cur, 66, y+2, '#f8f8f8', 1, 'left');
   cursorHeart(27, y+4);
   drawText(ctx,'TYPE A NAME (8 LETTERS MAX)',128,150,'#f8f8f8',1,'center');
-  drawText(ctx,'ENTER: BEGIN   ESC: BACK',128,164,'#8890a0',1,'center');
+  drawText(ctx,'ENTER: BEGIN   ESC: BACK',128,164,'#7c7c7c',1,'center');
 }
 function drawEliminate(){
-  drawSaveFrame('- ELIMINATION  MODE -', '#f83030');
+  drawSaveFrame('- ELIMINATION  MODE -', '#f83800');
   drawSlotRows(fs.row2, true);
   drawText(ctx,'RETURN TO SELECT',66,166,'#f8f8f8',1,'left');
   if (fs.row2===3) cursorHeart(51, 165);
-  drawText(ctx,'ENTER ERASES THE CHOSEN FILE',128,190,'#f83030',1,'center');
-  drawText(ctx,'THERE IS NO WAY BACK',128,200,'#8890a0',1,'center');
+  drawText(ctx,'ENTER ERASES THE CHOSEN FILE',128,190,'#f83800',1,'center');
+  drawText(ctx,'THERE IS NO WAY BACK',128,200,'#7c7c7c',1,'center');
 }
 function drawDead(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
@@ -2382,9 +2383,9 @@ function drawLevelClear(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   ctx.drawImage(sprite('triforce'), 120, 56);
   const hl='LEVEL '+LVL+' - THE '+L.name+' - CLEAR!', hs=hl.length*12<=248?2:1;
-  drawText(ctx, hl, 128, 100-7*hs, '#f8d038', hs, 'center');
+  drawText(ctx, hl, 128, 100-7*hs, '#f8b800', hs, 'center');
   drawText(ctx, 'A FRAGMENT OF THE TRIFORCE IS YOURS.', 128, 115, '#f8f8f8', 1, 'center');
-  drawText(ctx, 'PRESS ENTER FOR LEVEL '+(LVL+1), 128, 153, (state.frame>>4)%2===0?'#f8f8f8':'#555', 1, 'center');
+  drawText(ctx, 'PRESS ENTER FOR LEVEL '+(LVL+1), 128, 153, (state.frame>>4)%2===0?'#f8f8f8':'#787878', 1, 'center');
   ctx.drawImage(sprite('link_down'), 120, 178);
 }
 function drawWin(){
@@ -2396,10 +2397,10 @@ function drawWin(){
   ctx.drawImage(sprite('triforce'), -8, -8);
   ctx.restore();
   for(let i=0;i<10;i++){
-    ctx.fillStyle= i%2? '#f8d038':'#fff';
+    ctx.fillStyle= i%2? '#f8b800':'#fcfcfc';
     ctx.fillRect((t*3+i*47)%256, (i*23+t)%232, 2, 2);
   }
-  drawText(ctx, 'THE TRIFORCE IS WHOLE AGAIN!', 128, 123, '#f8d038', 1, 'center');
+  drawText(ctx, 'THE TRIFORCE IS WHOLE AGAIN!', 128, 123, '#f8b800', 1, 'center');
   drawText(ctx, 'EVERY LABYRINTH IS CONQUERED.', 128, 143, '#f8f8f8', 1, 'center');
   drawText(ctx, 'PRESS ENTER FOR TITLE', 128, 163, '#f8f8f8', 1, 'center');
   ctx.drawImage(sprite('link_down'), 120, 185);
@@ -2409,7 +2410,7 @@ function drawWin(){
 function drawDeathBurst(f){
   const cx=f.x+8, cy=PLAY_Y+f.y+8, age=20-f.t;
   if (age<=8){ // 4-arm cross: white core, yellow mid, orange tip, growing 1px/frame
-    const cols=['#f87800','#f8d038','#f8f8f8'];
+    const cols=['#e45c10','#f8b800','#f8f8f8'];
     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
       for(let i=0;i<3;i++){
         const d=age-i*2; if (d<1) continue;
@@ -2418,7 +2419,7 @@ function drawDeathBurst(f){
       }
   } else { // corner sparks drift outward, decaying white -> yellow -> grey
     const k=age-8, j=f.j||[0,0,0,0,0,0,0,0];
-    ctx.fillStyle = k<4 ? '#f8f8f8' : k<8 ? '#f8d038' : '#787878';
+    ctx.fillStyle = k<4 ? '#f8f8f8' : k<8 ? '#f8b800' : '#787878';
     const r=4+k*1.1, cs=[[-1,-1],[1,-1],[-1,1],[1,1]];
     for(let i=0;i<4;i++)
       ctx.fillRect(cx+cs[i][0]*r+j[i*2]*k-1, cy+cs[i][1]*r+j[i*2+1]*k-1, 2, 2);
@@ -2477,7 +2478,7 @@ function frame(){
     drawDoors(ctx, scroll.from, ox, PLAY_Y+oy);
     drawDoors(ctx, scroll.to, ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
   } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
-    ctx.fillStyle='#600000'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
+    ctx.fillStyle='#881400'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
   } else {
     ctx.drawImage(roomBG(state.room, bgPhase), 0, PLAY_Y);
     drawDoors(ctx, state.room, 0, PLAY_Y);
@@ -2504,19 +2505,19 @@ function frame(){
       if (f.type==='beamsplit'){ drawBeamSplit(f); continue; }
       if (f.type==='spark'){ // lingering boss spark drifting outward
         const age=30-f.t;
-        ctx.fillStyle = f.t>20 ? '#f8f8f8' : f.t>10 ? '#f8d038' : '#787878';
+        ctx.fillStyle = f.t>20 ? '#f8f8f8' : f.t>10 ? '#f8b800' : '#787878';
         ctx.fillRect(f.x+8+f.vx*age-1, PLAY_Y+f.y+8+f.vy*age-1, 2, 2);
         continue;
       }
       if (f.type==='boom'){ // bomb ring; boss white-out reuses it at 1.5x radius
         const r=((f.t0||22)-f.t)*1.6*(f.scale||1);
-        ctx.fillStyle=(f.t>>1)%2 ? (f.white?'#f8f8f8':'#f87800') : '#f8d038';
+        ctx.fillStyle=(f.t>>1)%2 ? (f.white?'#f8f8f8':'#e45c10') : '#f8b800';
         ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r, 0, 7); ctx.fill();
-        ctx.fillStyle='#fff';
+        ctx.fillStyle='#fcfcfc';
         ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r*0.5, 0, 7); ctx.fill();
         continue;
       }
-      ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8d038';
+      ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8b800';
       const r=16-f.t;
       ctx.fillRect(f.x+8-r/2, PLAY_Y+f.y+8-r/2, 2, 2);
       ctx.fillRect(f.x+8+r/2, PLAY_Y+f.y+8-r/2, 2, 2);

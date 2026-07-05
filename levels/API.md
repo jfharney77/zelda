@@ -39,21 +39,26 @@ are required and each must be a `#rrggbb` hex string:
 
 ```js
 theme:{
-  wall:'#2038ec',        // border wall + block base fill
-  wallDark:'#0c1878',    // top/left bevel shadow on wall tiles
-  wallLight:'#4a5cff',   // inner bevel highlight on wall tiles
-  block:'#3048f0',       // inner fill of pushable/interior blocks
-  floor:'#0c0c2c',       // room floor
-  grid:'#101040',        // checkerboard floor grid (keep close to floor)
+  wall:'#0058f8',        // border wall + block base fill
+  wallDark:'#0000bc',    // top/left bevel shadow on wall tiles
+  wallLight:'#6844fc',   // inner bevel highlight on wall tiles
+  block:'#0058f8',       // inner fill of pushable/interior blocks
+  floor:'#000000',       // room floor
+  grid:'#004058',        // checkerboard floor grid (keep close to floor)
 }
 ```
 
 Constraints (the harness enforces the first two):
 - `wall` vs `floor` relative-luminance contrast ratio must be >= 2:1.
 - Keep `wall`/`wallLight` clearly distinct from the locked-door gold
-  (`#c8a000` / highlight `#f8d038`) and from the shut-door greys
-  (`#585858` / `#303030`) — doors are drawn on top of your walls.
+  (`#ac7c00` / highlight `#f8b800`) and from the shut-door greys
+  (`#787878` / `#503000`) — doors are drawn on top of your walls.
 - The HUD/minimap palette is not themed; avoid walls that clash with it.
+- NES PALETTE DISCIPLINE: every opaque color (theme hexes, `drawText` colors,
+  custom `draw()` fills) must be an entry from `../nespal.js` — the 54-color
+  NES 2C02 master palette — or pure black. Low-alpha `rgba(...)` overlays are
+  exempt. Check with `node ../tools/palcheck.js` (sprite art uses `PAL` chars,
+  which are already NES-snapped).
 
 ### Room schema
 ```js
@@ -63,6 +68,8 @@ Constraints (the harness enforces the first two):
   drop:'key'|'bombs'|'<item>',       // appears when the room is cleared. 'bombs' is farmable.
   item:'map'|'compass'|'triforce'|'<custom>',  // lies on the floor
   lockN:true,                        // locks THIS room's north door (only N locks exist)
+  secretN:true,                      // THIS room's north wall is a hidden bombable wall
+  secretE:true,                      // ... or its east wall (renders as plain wall until bombed)
   text:['LINE ONE','LINE TWO'],      // for tmpl:'oldman' (original text only!)
 }
 ```
