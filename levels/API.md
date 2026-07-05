@@ -138,6 +138,11 @@ Rows of palette characters, `.` = transparent, auto-padded; any width/height
 - `DIRV` — {up:[0,-1],...}; `randDir()`
 - `hurtPlayer(dmg, sourceX)` — dmg in half-hearts
 - `drawSpriteAt(name,x,y,flip)` — for custom draw() (y is room-relative)
+- `drawText(g, str, x, y, color, scale=1, align='left'|'center'|'right')` —
+  5x7 bitmap pixel-font text (caps only; input is uppercased). `y` is the
+  glyph TOP in raw canvas pixels — the PLAY_Y offset is NOT applied
+  automatically, so add `api.PLAY_Y` yourself for in-room labels.
+  Advance is 6px per character (x scale); pass `api.ctx` as `g`.
 - `sfx.hit() .enemyDie() ...`, `beep(freq,dur,type,vol,slide)`
 - `state.frame` — global frame counter; `LS` — current level state
 - `keys` — live keyboard map (lowercase), if your gimmick needs an extra key

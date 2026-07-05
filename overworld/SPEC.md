@@ -63,6 +63,22 @@ window.OW_TILES = {
   highlights, descending waterfall streaks, phase-3 lake glint). Backward
   compatible: tiles that only care about a 2-step shimmer can use `phase % 2`,
   and tiles that ignore `phase` must render identically for all four values.
+- Optional 5th arg `nb = {N,S,E,W,NE,NW,SE,SW}` — the neighboring map chars,
+  computed and passed by the engine's `screenBG()`. Off-screen neighbors are
+  reported as the tile's own char ("same as self"), so screen edges never
+  sprout false shorelines/outlines and screen-to-screen seams stay consistent
+  (adjacent screens share edge terrain per the connectivity contract).
+  Neighbor-aware tiles use it for edge transitions: `W` draws a 3px dithered
+  sand shore lip toward land cardinals (bridges `B` count as water, not land)
+  and a stepped ~5px quarter-round corner where two adjacent cardinals are
+  land, keeping wave animation to open water; `R` adds a darker base + shadow
+  strip on south faces above walkable ground and a highlight ridge on tops
+  facing non-rock; `T` suppresses its canopy outline against adjacent `T` so
+  forests merge; `s` dithers its boundary against `.`. Backward compatible:
+  tiles MAY ignore `nb`, and every tile must still render sensibly when `nb`
+  is omitted (uniform interior cells look identical with or without it).
+  Land/walkable for these transitions is `.spDC` (the walkable chars minus
+  water-likes; helper lives in `tiles.js`).
 - Style: NES-like overworld palette (tan ground, green trees, brown rock,
   blue water, pale sand), chunky pixels (2px blocks read well). `D` and `C`
   draw as a black cave mouth in rock. Original art, drawn from scratch.

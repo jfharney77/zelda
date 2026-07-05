@@ -14,7 +14,7 @@
 <body>
 <canvas id="game" width="512" height="320"></canvas>
 <div id="note">
-  Arrows/WASD: walk &nbsp; Z/Space: sword &nbsp; 1-9: switch labyrinth &nbsp; M: music on/off<br>
+  Arrows/WASD: walk &nbsp; Z/Space: sword &nbsp; C: bomb &nbsp; 1-9: switch labyrinth &nbsp; M: music on/off<br>
   The same nine labyrinths, playable in 3D — fight the rooms clear, collect keys
   (<span style="color:#d8b838">gold arch</span> = locked door),
   slay the boss (<span style="color:#c04848">red arch</span>), take the triforce to advance.
@@ -140,6 +140,7 @@ const LEVELS = {
    '3,4':{tmpl:'plain',  enemies:['gel','gel','gel'], lockN:true},
    '2,4':{tmpl:'blocks', enemies:['stalfos','stalfos','stalfos'], item:'map'},
    '0,3':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
+   '0,4':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key', secretN:true},
    '1,3':{tmpl:'plain',  enemies:['stalfos','stalfos'], item:'compass'},
    '2,3':{tmpl:'blocks', enemies:['stalfos','stalfos','stalfos']},
    '3,3':{tmpl:'oldman', enemies:[], lockN:true, text:['THE BOW WAITS BELOW','THE EASTERN WING.']},
@@ -154,6 +155,7 @@ const LEVELS = {
   rooms:{
    '2,5':{tmpl:'plain',  enemies:[]},
    '1,5':{tmpl:'blocks', enemies:['rope','rope','rope'], drop:'key'},
+   '0,5':{tmpl:'plain',  enemies:['rope','rope','rope'], item:'map', secretE:true},
    '2,4':{tmpl:'plain',  enemies:['gel','gel','gel','gel'], lockN:true},
    '1,4':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
    '2,3':{tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang_m', lockN:true},
@@ -172,6 +174,7 @@ const LEVELS = {
    '2,3':{tmpl:'stairs', enemies:['darknut','darknut']},
    '1,3':{tmpl:'blocks', enemies:['darknut','darknut','darknut'], drop:'key', lockN:true},
    '1,2':{tmpl:'plain',  enemies:['gel','gel','bubble'], drop:'bombs'},
+   '0,2':{tmpl:'blocks', enemies:['darknut','darknut'], drop:'key', secretE:true},
    '4,3':{tmpl:'plain',  enemies:['zol','zol','zol','bubble']},
    '5,3':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
    '5,4':{tmpl:'plain',  enemies:['zol','zol','bubble']},
@@ -195,10 +198,13 @@ function neighbors(key){
   return { N:c+','+(r-1), S:c+','+(r+1), W:(c-1)+','+r, E:(c+1)+','+r };
 }
 function lockId(key,side){ return [key, neighbors(key)[side]].sort().join('~'); }
-function doorKind(key, side){   // 'wall' | 'open' | 'locked' | 'boss'
+function doorKind(key, side){   // 'wall' | 'open' | 'locked' | 'boss' | 'secret' | 'hole'
   if (key==='basement') return 'wall';
   const room=R[key]; if(!room) return 'wall';
   const nb=neighbors(key)[side]; if(!R[nb]) return 'wall';
+  if ((side==='N'&&room.secretN) || (side==='S'&&R[nb].secretN) ||
+      (side==='E'&&room.secretE) || (side==='W'&&R[nb].secretE))
+    return gs.bombed.has(lockId(key,side)) ? 'hole' : 'secret';
   if ((side==='N'&&room.lockN) || (side==='S'&&R[nb].lockN)){
     if (!gs.opened.has(lockId(key,side))) return 'locked';
   }
@@ -215,11 +221,12 @@ function buildSolids(key){
   for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)
     if (x<2||x>=COLS-2||y<2||y>=ROWS-2) solid[y][x]=true;
   const cut=c=>c.forEach(([x,y])=>solid[y][x]=false);
-  // only truly open doors are passable — locked/boss doors stay solid until opened
-  if(doorKind(key,'N')==='open') cut([[7,0],[8,0],[7,1],[8,1]]);
-  if(doorKind(key,'S')==='open') cut([[7,ROWS-1],[8,ROWS-1],[7,ROWS-2],[8,ROWS-2]]);
-  if(doorKind(key,'W')==='open') cut([[0,4],[0,5],[0,6],[1,4],[1,5],[1,6]]);
-  if(doorKind(key,'E')==='open') cut([[COLS-1,4],[COLS-1,5],[COLS-1,6],[COLS-2,4],[COLS-2,5],[COLS-2,6]]);
+  // open doors and bombed breaches are passable — locked/boss/secret stay solid
+  const gap=k=>k==='open'||k==='hole';
+  if(gap(doorKind(key,'N'))) cut([[7,0],[8,0],[7,1],[8,1]]);
+  if(gap(doorKind(key,'S'))) cut([[7,ROWS-1],[8,ROWS-1],[7,ROWS-2],[8,ROWS-2]]);
+  if(gap(doorKind(key,'W'))) cut([[0,4],[0,5],[0,6],[1,4],[1,5],[1,6]]);
+  if(gap(doorKind(key,'E'))) cut([[COLS-1,4],[COLS-1,5],[COLS-1,6],[COLS-2,4],[COLS-2,5],[COLS-2,6]]);
   if(room.tmpl==='blocks') for(const [x,y] of [[5,4],[5,5],[5,6],[10,4],[10,5],[10,6]]) solid[y][x]=true;
   if(room.tmpl==='boss')   for(const [x,y] of [[3,3],[3,7],[12,3],[12,7]]) solid[y][x]=true;
   if(room.tmpl==='stairs') for(const [x,y] of [[4,4],[4,6],[6,4],[6,6]]) solid[y][x]=true;
@@ -244,13 +251,13 @@ function mulberry32(a){ return function(){ a|=0; a=(a+0x6D2B79F5)|0;
   return ((t^(t>>>14))>>>0)/4294967296; }; }
 function hash(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
 
-let roomKey, solids, enemies=[], items=[], frame=0, fade=0;
+let roomKey, solids, enemies=[], items=[], bombs3=[], boomFX=[], frame=0, fade=0;
 let mode='play';                 // play | dead | win
 let msg=null, msgTimer=0;
 function toast(m){ msg=m; msgTimer=130; }
 const player={ x:120, y:140, dir:'up', moving:false, hp:6, maxhp:6, inv:0, atk:0 };
 function freshGS(){ return { opened:new Set(), cleared:new Set(), taken:new Set(),
-                             bossDead:false, keys:0 }; }
+                             bombed:new Set(), bossDead:false, keys:0, bombs:0 }; }
 let gs=freshGS();
 function overlap(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y; }
 const HP_TABLE={keese:1,gel:1,zol:1,rope:1,stalfos:2,goriya:2,darknut:3,wallmaster:2,bubble:1};
@@ -259,7 +266,7 @@ const FLYERS={keese:1,bubble:1};
 function spawnRoom(key, fromSide){
   roomKey=key; const room=R[key];
   solids=buildSolids(key);
-  enemies=[]; items=[];
+  enemies=[]; items=[]; bombs3=[]; boomFX=[];
   if(room.tmpl==='basement'){ // side-view cellar: fixed cast, ladder-top entry
     for(const bx of [5*TILE+8, 9.5*TILE+8])
       enemies.push({t:'keese', x:bx, y:7.4*TILE, vx:Math.random()<0.5?-0.35:0.35, vy:0.15,
@@ -353,6 +360,7 @@ const sfx={
   item(){ [523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,0.12,'square',0.1),i*110)); },
   win(){ [523,587,659,784,880,1046,1318].forEach((f,i)=>setTimeout(()=>beep(f,0.18,'square',0.1),i*140)); },
   unlock(){ beep(700,0.06); setTimeout(()=>beep(900,0.1),70); },
+  secret(){ [784,988,1175,1568].forEach((f,i)=>setTimeout(()=>beep(f,0.14,'square',0.11),i*90)); },
 };
 
 // ---------------- update ----------------
@@ -438,6 +446,39 @@ function update(){
     }
   }
 
+  // bombs: place one tile ahead, then fuse -> burst -> damage + secret walls
+  if(gs.bombs>0 && keys['c'] && !player._cH){
+    const dv={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]}[player.dir];
+    bombs3.push({x:player.x+8+dv[0]*18, y:player.y+13+dv[1]*18, fuse:55});
+    gs.bombs--; beep(220,0.06,'square',0.08);
+  }
+  player._cH=!!keys['c'];
+  for(const b of [...bombs3]){
+    if(--b.fuse>0) continue;
+    bombs3.splice(bombs3.indexOf(b),1);
+    boomFX.push({x:b.x, y:b.y, t:22});
+    beep(90,0.3,'sawtooth',0.2,-40);
+    for(const e of [...enemies]){
+      if(e.t==='bubble') continue;
+      if(Math.hypot(e.x-b.x, e.y-b.y)<30){
+        e.hp-=4; e.flash=10; sfx.hit();
+        if(e.hp<=0){ enemies.splice(enemies.indexOf(e),1); onRoomMaybeCleared(); }
+      }
+    }
+    const gapC={N:[7.5*TILE+8,1*TILE], S:[7.5*TILE+8,(ROWS-1)*TILE],
+                W:[1*TILE,5.5*TILE],  E:[(COLS-1)*TILE,5.5*TILE]};
+    for(const side of ['N','S','W','E']){
+      if(doorKind(roomKey,side)!=='secret') continue;
+      const [gx,gy]=gapC[side];
+      if(Math.hypot(gx-b.x, gy-b.y)<28){
+        gs.bombed.add(lockId(roomKey,side));
+        solids=buildSolids(roomKey);
+        sfx.secret();
+      }
+    }
+  }
+  for(const f of [...boomFX]) if(--f.t<=0) boomFX.splice(boomFX.indexOf(f),1);
+
   // pickups
   const fb={x:player.x+hb.ox, y:player.y+hb.oy, w:hb.w, h:hb.h};
   for(const it of [...items]){
@@ -446,6 +487,7 @@ function update(){
     items.splice(items.indexOf(it),1);
     gs.taken.add(roomKey+'|'+it.t);
     if(it.t==='key'){ gs.keys++; sfx.key(); toast('YOU GOT A KEY'); }
+    else if(it.t==='bombs'){ gs.bombs=Math.min(8,gs.bombs+4); sfx.item(); toast('YOU GOT BOMBS (PRESS C)'); }
     else if(it.t==='triforce'){
       sfx.win();
       if(LVL<maxLvl()){ toast('ONWARD TO LEVEL '+(LVL+1)); setLevel(LVL+1); return; }
@@ -562,7 +604,7 @@ function voxSprite(name,cx,py,opts){
   if(opts.alpha) ctx.globalAlpha=1;
 }
 
-const DOOR_TINT={ open:GDARK, locked:'#5a4410', boss:'#4a1410' };
+const DOOR_TINT={ open:GDARK, locked:'#5a4410', boss:'#4a1410', hole:'#0c0a05' };
 function doorTintAt(tx,ty){
   // returns a floor tint if this tile is inside a door gap, else null
   const room=R[roomKey]; if(roomKey==='basement') return null;
@@ -768,6 +810,8 @@ function render(){
   const entities=[];    // {py, draw()}
   for(const e of enemies) entities.push(entFor(e));
   for(const it of items) entities.push(itemEnt(it));
+  for(const b of bombs3) entities.push({py:b.y, draw(){ voxSprite('bombs', b.x, b.y, {}); }});
+  for(const f of boomFX) entities.push({py:f.y, draw(){ drawBoom(f); }});
   entities.push({py:player.y+13, draw(){ drawPlayer(); }});
   if(room.tmpl==='oldman') entities.push(...oldmanEnts());
 
@@ -801,12 +845,14 @@ function render(){
       drawBox(x0,x1,pF,pN,0,c.hgt, top, GFRONT, GSIDE, true);
     }
     // 3) door lintels (north doorway arch, like the diorama)
-    if(ty===1 && doorKind(roomKey,'N')!=='wall'){
+    if(ty===1 && !['wall','secret'].includes(doorKind(roomKey,'N'))){
       const kind=doorKind(roomKey,'N');
       // dark doorway backdrop
       quad(P(7*TILE,21,20),P(9*TILE,21,20),P(9*TILE,0,20),P(7*TILE,0,20),'#000');
-      const fr = kind==='locked' ? '#8a6a1a' : kind==='boss' ? '#7a2020' : GFRONT;
-      drawBox(7*TILE-4, 9*TILE+4, 0, 26, 21, 30, GTOP, fr, GSIDE, false);
+      if(kind!=='hole'){ // a bombed breach is a raw hole — no dressed arch
+        const fr = kind==='locked' ? '#8a6a1a' : kind==='boss' ? '#7a2020' : GFRONT;
+        drawBox(7*TILE-4, 9*TILE+4, 0, 26, 21, 30, GTOP, fr, GSIDE, false);
+      }
     }
     // 4) entities standing in this row (bottom rows are deferred past the
     //    south wall so it never hides the player — diorama cutaway cheat)
@@ -835,6 +881,8 @@ function renderChrome(){
   }
   ctx.textAlign='left'; ctx.font='bold 10px monospace'; ctx.fillStyle='#f8d038';
   ctx.fillText('KEYS x'+gs.keys, 14, 40);
+  ctx.fillStyle='#8ab4f8';
+  ctx.fillText('BOMBS x'+gs.bombs, 14, 52);
   ctx.textAlign='center';
 
   if(msgTimer>0 && msg){
@@ -880,6 +928,14 @@ function drawPlayer(){
     else { x0=cx+6; x1=cx+6+ext; p0=cy-2; p1=cy+0.5; }
     drawBox(x0,x1,p0,p1,4.5,7.5,'#f0f0f8','#c8c8d8','#88889a',false);
   }
+}
+function drawBoom(f){
+  const r=(22-f.t)*1.6, c=P(f.x,6,f.y), e2=P(f.x+r,6,f.y);
+  const rx=Math.max(1,e2[0]-c[0]);
+  ctx.fillStyle=(f.t>>1)%2?'#f87800':'#f8d038';
+  ctx.beginPath(); ctx.ellipse(c[0],c[1],rx,rx*0.8,0,0,7); ctx.fill();
+  ctx.fillStyle='#fff';
+  ctx.beginPath(); ctx.ellipse(c[0],c[1],rx*0.5,rx*0.4,0,0,7); ctx.fill();
 }
 function entFor(e){
   const py=e.y+7;

@@ -67,6 +67,24 @@ if (L){
     if (r.tmpl==='oldman' && (!Array.isArray(r.text)||!r.text.length))
       warnings.push(`room ${k}: oldman room without text`);
   }
+  // optional per-dungeon color theme
+  if (L.theme!==undefined){
+    const T=L.theme;
+    const THEME_KEYS=['wall','wallDark','wallLight','block','floor','grid'];
+    const hexOk = v => typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
+    for (const k of THEME_KEYS)
+      if (!hexOk(T[k])) errors.push(`theme.${k} missing or not '#rrggbb' hex`);
+    if (hexOk(T.wall) && hexOk(T.floor)){
+      const lum = hex => {                       // WCAG relative luminance
+        const [r,g,b]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255)
+          .map(v=> v<=0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4));
+        return 0.2126*r+0.7152*g+0.0722*b;
+      };
+      const [hi,lo]=[lum(T.wall),lum(T.floor)].sort((a,b)=>b-a);
+      const ratio=(hi+0.05)/(lo+0.05);
+      if (ratio<2) errors.push(`theme wall/floor contrast ${ratio.toFixed(2)}:1 — need >= 2:1`);
+    }
+  }
   // entrance / boss / triforce
   for (const f of ['entrance','bossRoom','triforceRoom'])
     if (L[f] && !rooms[L[f]]) errors.push(`${f} '${L[f]}' not in rooms`);

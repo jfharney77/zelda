@@ -44,6 +44,12 @@ window.addEventListener('resize', fit); fit();
 const TILE=16, COLS=16, ROWS=11, HUD_H=56, PLAY_Y=HUD_H;
 const WORLD_W=16, WORLD_H=8, START_SC=7, START_SR=7;
 
+// GRAPHICS_IMPROVEMENT_12: hit-stop & screen shake (consts allow A/B toggling)
+const HITSTOP=true, SHAKE=true;
+let stopT=0, shakeT=0, shakeMag=0;
+function hitStop(n){ if (HITSTOP) stopT=Math.min(12, Math.max(stopT, n)); } // never stacks past 12
+function shake(t,mag){ if (!SHAKE) return; shakeT=Math.max(shakeT,t); shakeMag=Math.min(3, Math.max(shakeMag,mag)); }
+
 // ---------------- palette + Link sprites (identical to the dungeon game) ----------------
 const PAL = {
   g:'#5ab038', f:'#fcbc8c', h:'#a05018', k:'#111111', w:'#f8f8f8',
@@ -204,6 +210,101 @@ heart:[
 "...rrrr.........",
 "....rr..........",
 ],
+beam_h0:[ // sword beam, horizontal (tip right; flip for left)
+"........",
+"........",
+"..ggggg.",
+"ugwwwwgg",
+"ugwwwwgg",
+"..ggggg.",
+"........",
+"........",
+],
+beam_h1:[
+"........",
+"........",
+".g.g.gg.",
+"ugwwwwgg",
+"ugwwwwgg",
+".g.g.gg.",
+"........",
+"........",
+],
+beam_v0:[ // sword beam, vertical (tip up; mirrored in code for down)
+"...gg...",
+"..gwwg..",
+"..gwwg..",
+"..gwwg..",
+"..gwwg..",
+"..gwwg..",
+"...uu...",
+"...uu...",
+],
+beam_v1:[
+"...gg...",
+".g.ww.g.",
+"..gwwg..",
+".g.ww.g.",
+"..gwwg..",
+".g.ww.g.",
+"...uu...",
+"....u...",
+],
+rock0:[ // Octorok rock, tumble frame A
+".hhh..",
+"hhphh.",
+"hphhhh",
+"hhkhhh",
+".hhkh.",
+"..hh..",
+],
+rock1:[ // tumble frame B: frame A rotated 90 degrees (baked; no ctx.rotate)
+"..hhh.",
+".hhphh",
+"hhkhph",
+"hkhhhh",
+".hhhh.",
+"..hh..",
+],
+spear_h:[ // Moblin spear flying right (flip for left)
+"..........w.",
+"hhhkhhhhhhww",
+"..........w.",
+],
+flame:[ // cave/old-man room torch (byte-identical to index.html's SPR.flame)
+".......r........",
+"...r...rr...r...",
+"...rr..rrr..r...",
+"...rrr.rrr.rr...",
+"...rrrrrrrrrr...",
+"...ryyrryyrrr...",
+"....ryyyyyrr....",
+"....yyyyyyy.....",
+".....yyyyy......",
+],
+bomb:[
+".......k........",
+"......k.........",
+".....bbbb.......",
+"....bbbbbb......",
+"....bwbbbb......",
+"....bbbbbb......",
+".....bbbb.......",
+],
+spear_v:[ // vertical spear, head up (mirrored in code for down)
+".w.",
+"www",
+".h.",
+".h.",
+".h.",
+".h.",
+".h.",
+".h.",
+".k.",
+".h.",
+".h.",
+".h.",
+],
 };
 
 // render palette-char rows to cached canvases (with flip + palette-swap variants)
@@ -211,6 +312,7 @@ const PAL_SWAPS = {
   hurtR: { g:'#d83030' },                          // tunic -> red
   hurtO: { g:'#e07820' },                          // tunic -> orange
   hurtW: Object.fromEntries(Object.keys(PAL).filter(c=>c!=='k').map(c=>[c,'#f8f8f8'])), // all non-black -> white
+  heartEmpty: { r:'#401010' },                     // spent heart container
 };
 const sprCache = {};
 function rowsToCanvas(rows, flip, palSwap, outline){
@@ -295,6 +397,8 @@ const sfx = {
   hurt(){ beep(140,0.25,'sawtooth',0.15,-60); },
   enemyDie(){ beep(500,0.15,'square',0.1,-400); },
   heart(){ beep(880,0.1); setTimeout(()=>beep(1108,0.15),100); },
+  secret(){ [784,988,1175,1568].forEach((f,i)=>setTimeout(()=>beep(f,0.14,'square',0.11),i*90)); },
+  boom(){ beep(90,0.3,'sawtooth',0.2,-40); },
   die(){ [400,350,300,250,180].forEach((f,i)=>setTimeout(()=>beep(f,0.12,'sawtooth',0.12),i*100)); },
   stairs(){ [600,500,400,300].forEach((f,i)=>setTimeout(()=>beep(f,0.1,'triangle',0.1),i*80)); },
 };
@@ -302,10 +406,13 @@ const sfx = {
 // ---------------- world access ----------------
 function screenAt(sc,sr){
   const row = window.OW_ROWS && window.OW_ROWS[sr];
-  return row ? row[sc] : null;
+  const scr = row ? row[sc] : null;
+  if (scr && scr.map){ scr._sc=sc; scr._sr=sr; } // lets tileChar consult owBombed
+  return scr;
 }
 function tileChar(scr, tx, ty){
   if (!scr || ty<0||ty>=ROWS||tx<0||tx>=COLS) return 'R';
+  if (scr._sc!==undefined && state.owBombed.has(scr._sc+','+scr._sr+','+tx+','+ty)) return 'C';
   return scr.map[ty][tx] || 'R';
 }
 function tileDef(ch){
@@ -313,18 +420,31 @@ function tileDef(ch){
 }
 const WALK_OVER = new Set(['D','C']); // walkable special tiles
 
+// bombable mountain secrets (BOMBSPRITE_SPEC.md) — keyed 'sc,sr'; kept here so
+// the row files stay untouched. Bombing the named R tile cracks it into a cave.
+const OW_SECRETS = {
+  '0,0': { tx:5, ty:2, cave:'THE PEAKS KEEP MORE THAN SNOW' },
+  '9,3': { tx:4, ty:2, cave:'NOT EVERY WALL IS HONEST' },
+  '0,4': { tx:2, ty:8, cave:'THE COAST GUARDS ITS HOARD' },
+};
+
 // ---------------- game state ----------------
 const state = {
-  mode:'title',           // title | play | scroll | dying | dead | enter
+  mode:'title',           // title | play | scroll | dying | dead | walkin | enter | cave | caveout
   sc:START_SC, sr:START_SR,
   frame:0, msg:null, msgTimer:0, deathT:0,
-  visited:new Set(), enterTimer:0, enterLevel:0,
+  titleFade:30,           // GRAPHICS_IMPROVEMENT_16: black->scene ramp on title show
+  visited:new Set(), enterTimer:0, enterLevel:0, owBombed:new Set(),
+  // GRAPHICS_IMPROVEMENT_18: diegetic entry — Link walks up into the mouth
+  walkT:0, walkTy:null, walkNext:null,   // walk-in frames left, mouth tile row, {kind,...}
+  caveHint:'', caveDip:0, caveT:0, caveRet:null, // interior text, fade-in dip, exit-dip timer, overworld return pos
 };
 const player = {
   x:7.5*TILE, y:7*TILE, dir:'up',
-  hp:6, maxhp:6, atk:0, inv:0, dead:false, stepDist:0,
+  hp:6, maxhp:6, bombs:4, atk:0, inv:0, dead:false, stepDist:0,
 };
-let enemies=[], projectiles=[], floorItems=[], effects=[];
+let enemies=[], projectiles=[], floorItems=[], effects=[], bombObjs=[];
+let pendingDrops=[]; // heart drops queued to appear at death-burst frame 8
 let scroll=null;
 
 // ---------------- input ----------------
@@ -377,9 +497,8 @@ function enterScreen(sc,sr){
   state.sc=sc; state.sr=sr;
   state.visited.add(sc+','+sr);
   curScr = screenAt(sc,sr);
-  enemies=[]; projectiles=[]; floorItems=[]; effects=[];
+  enemies=[]; projectiles=[]; floorItems=[]; effects=[]; pendingDrops=[]; bombObjs=[];
   if (!curScr) return;
-  state._caveShown=false;
   for(const t of (curScr.enemies||[])) spawnEnemy(t);
 }
 function spawnEnemy(type){
@@ -420,6 +539,7 @@ function swordRect(){
 function hurtPlayer(dmg, srcx){
   if (player.inv>0 || player.dead) return;
   player.hp -= dmg; player.inv=60; sfx.hurt();
+  hitStop(4); shake(6,1);
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
   if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
@@ -446,12 +566,19 @@ function applyKnockback(e){
 function hurtEnemy(e, dmg){
   if (e.inv>0 || enemyUntouchable(e)) return false;
   e.hp-=dmg; e.inv=20; sfx.hit();
+  hitStop(3); // sword/beam are the only damage sources up here
   if (e.hp>0) applyKnockback(e);
   if (e.hp<=0){
-    effects.push({type:'poof', x:e.x, y:e.y, t:16});
+    hitStop(5);
+    // GRAPHICS_IMPROVEMENT_11: white impact frame + starburst pop instead of the flat poof
+    let img=null;
+    try{ if (e.phase!=='under') img=enemySprite(e.type, (state.frame>>3)%2, e.dir==='left', 'hurtW'); }catch(_){ }
+    if (img) effects.push({type:'flash', img, x:e.x, y:e.y, t:2});
+    effects.push({type:'burst', x:e.x, y:e.y, t:20, j:Array.from({length:8},()=>Math.random()-0.5)});
     enemies.splice(enemies.indexOf(e),1);
     sfx.enemyDie();
-    if (Math.random()<0.22) floorItems.push({type:'heart', x:e.x+2, y:e.y+2});
+    if (e.type==='octorok' && Math.random()<1/6) pendingDrops.push({x:e.x+2, y:e.y+2, t:8, type:'bombs'});
+    else if (Math.random()<0.22) pendingDrops.push({x:e.x+2, y:e.y+2, t:8}); // heart pops out of the burst
   }
   return true;
 }
@@ -504,11 +631,52 @@ function updatePlayer(){
   // special tiles under Link's feet
   const ctx_={tx:Math.floor((player.x+8)/TILE), ty:Math.floor((player.y+10)/TILE)};
   const ch = tileChar(curScr, ctx_.tx, ctx_.ty);
+  // GRAPHICS_IMPROVEMENT_18: mouth contact starts the walk-in — Link snaps to
+  // the tile column, faces up, and sinks into the opening (mode 'walkin' locks
+  // input and freezes enemies/projectiles like 'dying' does). No double-trigger:
+  // the mode change makes this branch unreachable until we're back in 'play'.
   if (ch==='D' && curScr.dungeon){
-    state.mode='enter'; state.enterTimer=60; state.enterLevel=curScr.dungeon;
+    state.mode='walkin'; state.walkT=24; state.walkTy=ctx_.ty;
+    state.walkNext={kind:'dungeon', level:curScr.dungeon};
+    player.x=ctx_.tx*TILE; player.dir='up';
     Music.stop(); sfx.stairs(); toast('LEVEL-'+curScr.dungeon);
-  } else if (ch==='C' && curScr.cave && !state._caveShown){
-    state._caveShown=true; toast(curScr.cave);
+  } else if (ch==='C'){
+    state.mode='walkin'; state.walkT=24; state.walkTy=ctx_.ty;
+    const spot=OW_SECRETS[state.sc+','+state.sr];
+    const isSecret = spot && ctx_.tx===spot.tx && ctx_.ty===spot.ty;
+    state.walkNext={kind:'cave', hint: (isSecret && spot.cave) || curScr.cave || 'IT IS QUIET IN HERE.'};
+    state.caveRet={x:ctx_.tx*TILE, y:(ctx_.ty+1)*TILE}; // re-emerge below the mouth
+    player.x=ctx_.tx*TILE; player.dir='up';
+    sfx.stairs();
+  }
+
+  // bombs: place one tile ahead; the blast can crack a secret mountain face
+  if (player.bombs>0 && keys['c'] && !player._cHeld){
+    const dv={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]}[player.dir];
+    bombObjs.push({x:player.x+8+dv[0]*18, y:player.y+8+dv[1]*18, fuse:55});
+    player.bombs--; beep(220,0.06,'square',0.08);
+  }
+  player._cHeld=!!keys['c'];
+  for(const b of [...bombObjs]){
+    if (--b.fuse>0) continue;
+    bombObjs.splice(bombObjs.indexOf(b),1);
+    effects.push({type:'boom', x:b.x-8, y:b.y-8, t:22});
+    shake(10,2); sfx.boom();
+    for(const e of [...enemies]){
+      if (enemyUntouchable(e)) continue;
+      const ex=e.x+e.w/2, ey=e.y+e.h/2;
+      if (Math.hypot(ex-b.x, ey-b.y) < 30){ e.inv=0; hurtEnemy(e, 4); }
+    }
+    const spot=OW_SECRETS[state.sc+','+state.sr];
+    if (spot){
+      const id=state.sc+','+state.sr+','+spot.tx+','+spot.ty;
+      if (!state.owBombed.has(id) &&
+          Math.hypot(spot.tx*TILE+8-b.x, spot.ty*TILE+8-b.y) < 28){
+        state.owBombed.add(id);
+        bgCache.delete(state.sc+','+state.sr); // redraw with the cave mouth
+        sfx.secret();
+      }
+    }
   }
 
   // pickups
@@ -516,6 +684,7 @@ function updatePlayer(){
   for(const it of [...floorItems]){
     if (overlap(pbox,{x:it.x,y:it.y,w:12,h:12})){
       if (it.type==='heart'){ player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart(); }
+      else if (it.type==='bombs'){ player.bombs=Math.min(8, player.bombs+2); sfx.key(); toast('BOMBS REPLENISHED'); }
       floorItems.splice(floorItems.indexOf(it),1);
     }
   }
@@ -684,7 +853,10 @@ function updateProjectiles(){
     if (p.who==='enemy'){
       if (overlap(pbox,{x:p.x,y:p.y,w:p.w,h:p.h})){ hurtPlayer(1,p.x); dead=true; }
     } else {
-      if (p.type==='beam' && rectSolid(p.x,p.y,p.w,p.h)) dead=true;
+      if (p.type==='beam' && rectSolid(p.x,p.y,p.w,p.h)){ // wall impact: split into two chevrons
+        dead=true;
+        effects.push({type:'beamsplit', x:p.x+2, y:p.y+2, ux:Math.sign(p.vx), uy:Math.sign(p.vy), t:6});
+      }
       for(const e of [...enemies]){
         if (enemyUntouchable(e)) continue;
         if (overlap({x:p.x,y:p.y,w:p.w,h:p.h},{x:e.x,y:e.y,w:e.w,h:e.h})){
@@ -695,6 +867,9 @@ function updateProjectiles(){
     if (dead) projectiles.splice(projectiles.indexOf(p),1);
   }
   for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
+  for(const d of [...pendingDrops]){ // hearts materialize at burst frame 8
+    if (--d.t<=0){ pendingDrops.splice(pendingDrops.indexOf(d),1); floorItems.push({type:d.type||'heart', x:d.x, y:d.y}); }
+  }
 }
 
 // ---------------- rendering ----------------
@@ -735,6 +910,14 @@ function screenBG(sc,sr,phase){
 }
 
 function drawSpriteAt(img, x, y){ const o=img.outlined||0; ctx.drawImage(img, Math.round(x)-o, Math.round(y+PLAY_Y)-o); }
+// GRAPHICS_IMPROVEMENT_13: elliptical drop shadow under airborne entities (draw before the sprite)
+function drawShadow(cx, groundY, w){
+  w=Math.round(w);
+  const x=Math.round(cx-w/2), y=Math.round(groundY)+PLAY_Y;
+  ctx.fillStyle='rgba(0,0,0,0.35)';
+  ctx.fillRect(x, y, w, 1);
+  if (w>12) ctx.fillRect(x+2, y+1, w-4, 1);
+}
 function drawSword(){
   if (player.atk<=0) return;
   // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
@@ -816,82 +999,281 @@ function drawEnemy(e){
                   Math.round(e.x)-o, Math.round(e.y+PLAY_Y)-o+img.height/2, img.width, img.height/2);
     return;
   }
+  // GRAPHICS_IMPROVEMENT_13: drop shadows — hopper shadow stays on the ground line while the body arcs;
+  // flyer shadow only while airborne (rest<=0), so a resting (vulnerable) Peahat reads grounded
+  if (def.behavior==='hopper'){
+    if (e.phase==='jump'){ const h=Math.max(0, e.y0-e.y); drawShadow(e.x+8, e.y0+14, 12-2.4*Math.min(1, h/22)); }
+    else drawShadow(e.x+8, e.y+14, 12);
+  } else if (def.behavior==='flyer' && e.rest<=0){
+    drawShadow(e.x+8, e.y+16, 10);
+  }
   drawSpriteAt(enemySprite(e.type, fi, flip, hs), e.x, e.y);
+}
+// GRAPHICS_IMPROVEMENT_11: starburst pop — cross-burst (frames 0-8) then drifting corner sparks (8-20)
+function drawDeathBurst(f){
+  const cx=f.x+8, cy=PLAY_Y+f.y+8, age=20-f.t;
+  if (age<=8){ // 4-arm cross: white core, yellow mid, orange tip, growing 1px/frame
+    const cols=['#f87800','#f8d038','#f8f8f8'];
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
+      for(let i=0;i<3;i++){
+        const d=age-i*2; if (d<1) continue;
+        ctx.fillStyle=cols[i];
+        ctx.fillRect(cx+dx*d-1, cy+dy*d-1, 2, 2);
+      }
+  } else { // corner sparks drift outward, decaying white -> yellow -> grey
+    const k=age-8, j=f.j||[0,0,0,0,0,0,0,0];
+    ctx.fillStyle = k<4 ? '#f8f8f8' : k<8 ? '#f8d038' : '#787878';
+    const r=4+k*1.1, cs=[[-1,-1],[1,-1],[-1,1],[1,1]];
+    for(let i=0;i<4;i++)
+      ctx.fillRect(cx+cs[i][0]*r+j[i*2]*k-1, cy+cs[i][1]*r+j[i*2+1]*k-1, 2, 2);
+  }
+}
+function drawBeamSplit(f){ // beam wall impact: two 3px chevrons fly perpendicular to travel, fading
+  const age=6-f.t, px=-f.uy, py=f.ux;
+  ctx.fillStyle = f.t>4?'#f8f8f8': f.t>2?'#8888c8':'#5ab038';
+  for(const sgn of [1,-1]){
+    const cx=Math.round(f.x+px*sgn*(2+age*1.5)), cy=Math.round(PLAY_Y+f.y+py*sgn*(2+age*1.5));
+    ctx.fillRect(cx, cy, 1, 1); // chevron tip (outermost pixel)
+    ctx.fillRect(cx-px*sgn+f.ux, cy-py*sgn+f.uy, 1, 1);
+    ctx.fillRect(cx-px*sgn-f.ux, cy-py*sgn-f.uy, 1, 1);
+  }
 }
 function drawProjectile(p){
   const y=p.y+PLAY_Y;
   if (p.type==='fireball'){
+    if ((state.frame>>1)%2){ // trailing ember lags 3px behind the velocity vector
+      const m=Math.hypot(p.vx,p.vy)||1;
+      ctx.fillStyle='#f87800';
+      ctx.fillRect(Math.round(p.x-p.vx/m*3)-1, Math.round(y-p.vy/m*3)-1, 2, 2);
+    }
     ctx.fillStyle = (state.frame>>2)%2? '#f83800':'#f8b800';
     ctx.beginPath(); ctx.arc(p.x, y, 3.5, 0, 7); ctx.fill();
   } else if (p.type==='beam'){
-    ctx.fillStyle='#c0e8ff'; ctx.fillRect(p.x-1, y-1, 4, 4);
-    ctx.fillStyle='#5ab038'; ctx.fillRect(p.x, y, 2, 2);
+    const f=(state.frame>>1)%2, ux=Math.sign(p.vx), uy=Math.sign(p.vy);
+    const cx=Math.round(p.x)+1, cy=Math.round(y)+1; // art centered on the 4x4 hitbox center
+    if (ux!==0) ctx.drawImage(sprite(f?'beam_h1':'beam_h0', ux<0), cx-4, cy-4);
+    else if (uy<0) ctx.drawImage(sprite(f?'beam_v1':'beam_v0'), cx-4, cy-4);
+    else { // down: vertical mirror of the up-facing sprite
+      ctx.save(); ctx.translate(cx, cy); ctx.scale(1,-1);
+      ctx.drawImage(sprite(f?'beam_v1':'beam_v0'), -4, -4); ctx.restore();
+    }
+    // trailing split-shimmer: two 1px sparks alternating sides each frame
+    const s=(state.frame%2)?2:-2, sx=-uy, sy=ux;
+    ctx.fillStyle=(state.frame%2)?'#f8f8f8':'#8888c8';
+    ctx.fillRect(cx-ux*5+sx*s, cy-uy*5+sy*s, 1, 1);
+    ctx.fillRect(cx-ux*7-sx*s, cy-uy*7-sy*s, 1, 1);
   } else if (p.type==='rock'){
-    ctx.fillStyle='#a05018'; ctx.fillRect(p.x-2, y-2, 5, 5);
-    ctx.fillStyle='#d88850'; ctx.fillRect(p.x-1, y-2, 2, 2);
+    ctx.drawImage(sprite((p.t>>2)%2?'rock1':'rock0'), Math.round(p.x)-3, Math.round(y)-3);
   } else if (p.type==='spear'){
-    ctx.fillStyle='#c0c0d8';
-    if (p.dir==='left'||p.dir==='right') ctx.fillRect(p.x-5, y-1, 10, 2);
-    else ctx.fillRect(p.x-1, y-5, 2, 10);
+    if (p.dir==='left'||p.dir==='right'){
+      ctx.drawImage(sprite('spear_h', p.dir==='left'), Math.round(p.x)-6, Math.round(y)-1);
+    } else if (p.dir==='up'){
+      ctx.drawImage(sprite('spear_v'), Math.round(p.x)-1, Math.round(y)-6);
+    } else { // down: head at travel end — vertical mirror of the up sprite
+      ctx.save(); ctx.translate(Math.round(p.x), Math.round(y)); ctx.scale(1,-1);
+      ctx.drawImage(sprite('spear_v'), -1, -6); ctx.restore();
+    }
+  }
+}
+
+// ---------------- bitmap text (original 5x7 pixel font) ----------------
+// FONT rows: '.'=transparent, '#'=pixel. Caps only — drawText uppercases input.
+// Keep this block byte-identical between index.html and overworld.html.
+const FONT={
+' ':['.....','.....','.....','.....','.....','.....','.....'],
+'A':['.###.','#...#','#...#','#####','#...#','#...#','#...#'],
+'B':['####.','#...#','#...#','####.','#...#','#...#','####.'],
+'C':['.###.','#...#','#....','#....','#....','#...#','.###.'],
+'D':['####.','#...#','#...#','#...#','#...#','#...#','####.'],
+'E':['#####','#....','#....','####.','#....','#....','#####'],
+'F':['#####','#....','#....','####.','#....','#....','#....'],
+'G':['.###.','#...#','#....','#.###','#...#','#...#','.###.'],
+'H':['#...#','#...#','#...#','#####','#...#','#...#','#...#'],
+'I':['.###.','..#..','..#..','..#..','..#..','..#..','.###.'],
+'J':['..###','...#.','...#.','...#.','...#.','#..#.','.##..'],
+'K':['#...#','#..#.','#.#..','##...','#.#..','#..#.','#...#'],
+'L':['#....','#....','#....','#....','#....','#....','#####'],
+'M':['#...#','##.##','#.#.#','#.#.#','#...#','#...#','#...#'],
+'N':['#...#','##..#','#.#.#','#..##','#...#','#...#','#...#'],
+'O':['.###.','#...#','#...#','#...#','#...#','#...#','.###.'],
+'P':['####.','#...#','#...#','####.','#....','#....','#....'],
+'Q':['.###.','#...#','#...#','#...#','#.#.#','#..#.','.##.#'],
+'R':['####.','#...#','#...#','####.','#.#..','#..#.','#...#'],
+'S':['.####','#....','#....','.###.','....#','....#','####.'],
+'T':['#####','..#..','..#..','..#..','..#..','..#..','..#..'],
+'U':['#...#','#...#','#...#','#...#','#...#','#...#','.###.'],
+'V':['#...#','#...#','#...#','#...#','#...#','.#.#.','..#..'],
+'W':['#...#','#...#','#...#','#.#.#','#.#.#','##.##','#...#'],
+'X':['#...#','#...#','.#.#.','..#..','.#.#.','#...#','#...#'],
+'Y':['#...#','#...#','.#.#.','..#..','..#..','..#..','..#..'],
+'Z':['#####','....#','...#.','..#..','.#...','#....','#####'],
+'0':['.###.','#...#','#..##','#.#.#','##..#','#...#','.###.'],
+'1':['..#..','.##..','..#..','..#..','..#..','..#..','.###.'],
+'2':['.###.','#...#','....#','...#.','..#..','.#...','#####'],
+'3':['.###.','#...#','....#','..##.','....#','#...#','.###.'],
+'4':['...#.','..##.','.#.#.','#..#.','#####','...#.','...#.'],
+'5':['#####','#....','####.','....#','....#','#...#','.###.'],
+'6':['.###.','#....','#....','####.','#...#','#...#','.###.'],
+'7':['#####','....#','...#.','..#..','.#...','.#...','.#...'],
+'8':['.###.','#...#','#...#','.###.','#...#','#...#','.###.'],
+'9':['.###.','#...#','#...#','.####','....#','....#','.###.'],
+'-':['.....','.....','.....','.###.','.....','.....','.....'],
+'.':['.....','.....','.....','.....','.....','.##..','.##..'],
+',':['.....','.....','.....','.....','..##.','..##.','.#...'],
+'!':['..#..','..#..','..#..','..#..','..#..','.....','..#..'],
+'?':['.###.','#...#','....#','...#.','..#..','.....','..#..'],
+"'":['..##.','..#..','.#...','.....','.....','.....','.....'],
+'x':['.....','.....','#...#','.#.#.','..#..','.#.#.','#...#'],
+'(':['...#.','..#..','.#...','.#...','.#...','..#..','...#.'],
+')':['.#...','..#..','...#.','...#.','...#.','..#..','.#...'],
+':':['.....','.##..','.##..','.....','.##..','.##..','.....'],
+'&':['.##..','#..#.','#.#..','.#...','#.#.#','#..#.','.##.#'],
+};
+const FONT_KEYS=Object.keys(FONT);
+const fontStrips={}; // pre-rasterized glyph strip per color|scale, built lazily
+function fontStrip(color,scale){
+  const key=color+'|'+scale;
+  if (fontStrips[key]) return fontStrips[key];
+  const cv=document.createElement('canvas');
+  cv.width=FONT_KEYS.length*6*scale; cv.height=7*scale;
+  const g=cv.getContext('2d'); g.fillStyle=color;
+  FONT_KEYS.forEach((ch,i)=>{
+    const rows=FONT[ch];
+    for(let r=0;r<7;r++)for(let c=0;c<5;c++)
+      if (rows[r][c]==='#') g.fillRect((i*6+c)*scale, r*scale, scale, scale);
+  });
+  return fontStrips[key]=cv;
+}
+// y is the glyph TOP (not a text baseline). Advance = 6px per char (x scale).
+// Unknown characters keep their advance width but draw nothing.
+function drawText(g,str,x,y,color,scale,align){
+  scale=scale||1; str=String(str);
+  const w=str.length*6*scale;
+  let px=Math.round(align==='center'? x-w/2 : align==='right'? x-w : x);
+  y=Math.round(y);
+  const strip=fontStrip(color,scale);
+  for(const raw of str){
+    const ch=FONT[raw]? raw : raw.toUpperCase();
+    const i=FONT_KEYS.indexOf(ch);
+    if (i>=0) g.drawImage(strip, i*6*scale, 0, 5*scale, 7*scale, px, y, 5*scale, 7*scale);
+    px+=6*scale;
   }
 }
 
 // ---------------- HUD ----------------
 const MAP_ORIGIN={x:16,y:16}, MCW=4, MCH=4;
+// 2px raised-panel frame around content rect (x,y,w,h): light top/left, dark bottom/right
+function bezel(x,y,w,h){
+  ctx.fillStyle='#787878';
+  ctx.fillRect(x-2,y-2,w+4,2); ctx.fillRect(x-2,y-2,2,h+4);
+  ctx.fillStyle='#303030';
+  ctx.fillRect(x,y+h,w+2,2); ctx.fillRect(x+w,y,2,h);
+}
+// HUD hearts from the actual heart sprite (8x6, cols 1-8 of a 16-wide canvas)
+function drawHeart(x,y,st){ // st: 'full' | 'half' | 'empty'
+  const dim=sprite('heart',false,'heartEmpty');
+  if (st==='empty'){ ctx.drawImage(dim,x,y); return; }
+  ctx.drawImage(sprite('heart'),x,y);
+  if (st==='half') ctx.drawImage(dim,5,0,11,6,x+5,y,11,6); // right half in the empty color
+}
+function boxItem(x,y,label,item){
+  // raised-panel bezel (frame occupies x..x+23, same footprint as the dungeon game)
+  ctx.fillStyle='#202020'; ctx.fillRect(x+2,y+2,19,19);
+  bezel(x+2,y+2,19,19);
+  ctx.fillStyle='#000'; ctx.fillRect(x+4,y+4,15,15); // 2px inset shadow behind the item
+  drawText(ctx, label, x+9, y-8, '#f8f8f8');
+  if (item==='sword'){
+    ctx.fillStyle='#c0c0d8';
+    ctx.fillRect(x+10, y+4, 3, 12);
+    ctx.fillStyle='#a05018'; ctx.fillRect(x+7, y+14, 9, 3); ctx.fillRect(x+10, y+16, 3, 4);
+  }
+}
 function drawHUD(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,HUD_H);
+  // minimap (left) — grey backing + raised-panel bezel
   ctx.fillStyle='#101010'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, WORLD_W*MCW+4, WORLD_H*MCH+4);
+  bezel(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, WORLD_W*MCW+4, WORLD_H*MCH+4);
   for(let r=0;r<WORLD_H;r++)for(let c=0;c<WORLD_W;c++){
-    if (!screenAt(c,r)) continue;
-    ctx.fillStyle = state.visited.has(c+','+r) ? '#3868f8' : '#20348c';
+    const scr=screenAt(c,r); if (!scr) continue;
+    const visited = state.visited.has(c+','+r);
+    ctx.fillStyle = visited ? '#3868f8' : '#20348c';
     ctx.fillRect(MAP_ORIGIN.x+c*MCW, MAP_ORIGIN.y+r*MCH, MCW-1, MCH-1);
+    if (scr.dungeon && visited){ // gold pip: a found dungeon mouth
+      ctx.fillStyle='#f8d038';
+      ctx.fillRect(MAP_ORIGIN.x+c*MCW+1, MAP_ORIGIN.y+r*MCH+1, 1, 1);
+    }
   }
   if ((state.frame>>3)%2===0){
     ctx.fillStyle='#80f880';
     ctx.fillRect(MAP_ORIGIN.x+state.sc*MCW, MAP_ORIGIN.y+state.sr*MCH, MCW-1, MCH-1);
   }
-  ctx.fillStyle='#f8f8f8'; ctx.font='8px monospace';
-  ctx.fillText('OVERWORLD', MAP_ORIGIN.x, 10);
-  ctx.fillStyle='#f83800'; ctx.fillText('-LIFE-', 150, 14);
+  drawText(ctx, 'OVERWORLD', MAP_ORIGIN.x, 3, '#f8f8f8');
+  // B/A item boxes + LIFE block at the dungeon game's positions (muscle memory)
+  ctx.drawImage(sprite('bomb'), 108, 24);
+  drawText(ctx, 'x'+player.bombs, 122, 29, '#f8f8f8');
+  boxItem(140, 10, 'B', null);
+  boxItem(166, 10, 'A', 'sword');
+  drawText(ctx, '-LIFE-', 140, 31, '#f83800');
   const maxH=player.maxhp/2;
   for(let i=0;i<maxH;i++){
     const full = player.hp >= (i+1)*2, half = !full && player.hp===i*2+1;
-    heartShape(150+i*10, 18, full? '#f83800' : half? '#a83020':'#401010', half);
+    drawHeart(139+i*10, 42, full?'full': half?'half':'empty');
   }
   if (state.msgTimer>0){
-    ctx.fillStyle='#f8f8f8'; ctx.textAlign='center';
-    ctx.fillText(state.msg, 128, HUD_H-6); ctx.textAlign='left';
+    const tw=String(state.msg).length*6;
+    ctx.fillStyle='#111'; ctx.fillRect(Math.round(128-tw/2)-2, HUD_H-14, tw+4, 9);
+    drawText(ctx, state.msg, 128, HUD_H-13, '#f8f8f8', 1, 'center');
   }
-}
-function heartShape(x,y,color,half){
-  ctx.fillStyle=color;
-  ctx.fillRect(x,y+1,3,3); ctx.fillRect(x+4,y+1,3,3);
-  ctx.fillRect(x,y+2,7,3); ctx.fillRect(x+1,y+5,5,2); ctx.fillRect(x+2,y+7,3,1);
-  if (half){ ctx.fillStyle='#401010'; ctx.fillRect(x+4,y,4,9); }
 }
 
 // ---------------- screens ----------------
+// ---------------- title screen (GRAPHICS_IMPROVEMENT_16) ----------------
+// Carved logo plaque — procedural route: slab + bevel rects, gold bitmap
+// lettering with a 1px chisel shadow, small sword thrust through the T.
+// Keep this block byte-identical between index.html and overworld.html.
+const PLQ={x:58,y:16,w:140,h:44};
+function drawLogoPlaque(g){
+  const {x,y,w,h}=PLQ, cx=x+w/2;
+  g.fillStyle='#181008'; g.fillRect(x-2,y-2,w+4,h+4);                       // rim
+  g.fillStyle='#3a2814'; g.fillRect(x,y,w,h);                               // slab
+  g.fillStyle='#5c3f1e'; g.fillRect(x,y,w,2); g.fillRect(x,y,2,h);          // bevel light
+  g.fillStyle='#1e120a'; g.fillRect(x,y+h-2,w,2); g.fillRect(x+w-2,y,2,h);  // bevel dark
+  drawText(g,'THE FIRST',cx+1,y+6,'#6a3808',2,'center');                    // chisel shadow
+  drawText(g,'THE FIRST',cx,y+5,'#f8d038',2,'center');
+  drawText(g,'LABYRINTHS',cx+1,y+24,'#6a3808',2,'center');
+  drawText(g,'LABYRINTHS',cx,y+23,'#f8d038',2,'center');
+  const tx=cx-50;                          // stem of the T in 'THE': sword through it
+  g.fillStyle='#f8d038'; g.fillRect(tx-1,y-6,4,2);                          // pommel
+  g.fillStyle='#3050c8'; g.fillRect(tx,y-5,2,4); g.fillRect(tx-3,y-1,8,2);  // grip+guard
+  g.fillStyle='#c8d8dc'; g.fillRect(tx,y+1,2,21);                           // blade
+  g.fillStyle='#f0fbff'; g.fillRect(tx,y+1,1,21); g.fillRect(tx,y+22,1,1);  // edge+tip
+}
+function logoShimmer(g,f){ // attract glint: 8-frame diagonal sweep every ~240 frames
+  const t=f%240; if(t>=8) return;
+  g.fillStyle='#fff';
+  for(let i=0;i<PLQ.h;i++){
+    const gx=PLQ.x-PLQ.h+(t+1)*23-i;
+    if(gx>=PLQ.x && gx<PLQ.x+PLQ.w) g.fillRect(gx,PLQ.y+i,1,1);
+  }
+}
 function drawTitle(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
-  ctx.fillStyle='#f8d038'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('THE OVERWORLD', 128, 80);
-  ctx.fillStyle='#3868f8';
-  ctx.fillText('HYRULE OF THE FIRST LABYRINTHS', 128, 100);
-  ctx.fillStyle='#888'; ctx.font='8px monospace';
-  ctx.fillText('A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 120);
-  ctx.drawImage(sprite('link_down'), 120, 136);
-  ctx.fillStyle = (state.frame>>4)%2===0 ? '#f8f8f8':'#555';
-  ctx.font='10px monospace';
-  ctx.fillText('PRESS ENTER', 128, 190);
-  ctx.textAlign='left';
+  // backdrop: the waterfall screen (6,0), live water phase, darkened 40%
+  ctx.drawImage(screenBG(6,0,(state.frame>>3)%4), 0, PLAY_Y);
+  ctx.fillStyle='rgba(0,0,0,0.4)'; ctx.fillRect(0,PLAY_Y,256,232-PLAY_Y);
+  drawLogoPlaque(ctx);
+  logoShimmer(ctx,state.frame);
+  drawText(ctx, 'HYRULE OF THE FIRST LABYRINTHS', 128, 72, '#f8f8f8', 1, 'center');
+  drawText(ctx, 'PRESS ENTER', 128, 178, (state.frame>>4)%2===0 ? '#f8f8f8':'#555', 1, 'center');
+  ctx.drawImage(sprite('link_down'), 120, 200); // standing on the falls bridge
+  drawText(ctx, 'A FAN-MADE HOMAGE - ORIGINAL ART & CODE', 128, 222, '#888', 1, 'center');
+  if(state.titleFade>0){ state.titleFade--; // 30-frame black->scene ramp
+    ctx.fillStyle='rgba(0,0,0,'+(state.titleFade/30)+')'; ctx.fillRect(0,0,256,232); }
 }
 function drawDead(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
-  ctx.fillStyle='#f8f8f8'; ctx.font='12px monospace'; ctx.textAlign='center';
-  ctx.fillText('YOU HAVE FALLEN', 128, 120);
-  ctx.font='8px monospace';
-  ctx.fillText('PRESS ENTER TO TRY AGAIN', 128, 140);
-  ctx.textAlign='left';
+  drawText(ctx, 'YOU HAVE FALLEN', 128, 106, '#f8f8f8', 2, 'center');
+  drawText(ctx, 'PRESS ENTER TO TRY AGAIN', 128, 133, '#f8f8f8', 1, 'center');
 }
 
 // ---------------- main loop ----------------
@@ -903,14 +1285,43 @@ function frame(){
   if (state.mode==='title'){ drawTitle(); requestAnimationFrame(frame); return; }
 
   if (state.mode==='play'){
-    updatePlayer();
-    if (state.mode==='play'){
-      updateEnemies();
-      updateProjectiles();
+    if (stopT>0){ stopT--; } // hit-stop: freeze all updates, still draw the held frame
+    else {
+      updatePlayer();
+      if (state.mode==='play'){
+        updateEnemies();
+        updateProjectiles();
+      }
     }
   }
   if (state.mode==='scroll') updateScroll();
   if (state.mode==='dying') updateDying();
+  if (state.mode==='walkin'){ // Link steps up into the mouth, 0.5px/frame
+    player.y -= 0.5; player.stepDist += 0.5;
+    if (--state.walkT<=0){
+      if (state.walkNext.kind==='dungeon'){
+        state.mode='enter'; state.enterTimer=60; state.enterLevel=state.walkNext.level;
+      } else { // cave interior: black room, flames, hint text
+        state.mode='cave'; state.caveDip=12; state.caveHint=state.walkNext.hint;
+        state.walkTy=null; state.walkNext=null;
+        player.x=7.5*TILE; player.y=8.5*TILE; player.dir='down'; player.stepDist=0;
+      }
+    }
+  }
+  if (state.mode==='cave'){
+    if (state.caveDip>0) state.caveDip--;      // 12-frame dip in from black
+    else if (held.down()){                     // walk down to leave
+      player.dir='down';
+      player.y += 1.4; player.stepDist += 1.4;
+      if (player.y > ROWS*TILE-14){ state.mode='caveout'; state.caveT=0; sfx.stairs(); }
+    }
+  }
+  if (state.mode==='caveout'){ // 12-frame dip to black, then back at the mouth
+    if (++state.caveT>=12){
+      player.x=state.caveRet.x; player.y=state.caveRet.y; player.dir='down';
+      player.stepDist=0; state.caveRet=null; state.mode='play';
+    }
+  }
   if (state.mode==='enter'){
     state.enterTimer--;
     if (state.enterTimer<=0){
@@ -920,6 +1331,15 @@ function frame(){
   }
 
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  // screen shake: jitter the playfield composite only (HUD stays rock-solid)
+  let shX=0, shY=0;
+  if (shakeT>0){
+    shakeT--;
+    const m=Math.min(3, shakeMag);
+    shX=Math.round((Math.random()*2-1)*m); shY=Math.round((Math.random()*2-1)*m);
+    if (shakeT<=0) shakeMag=0;
+  }
+  ctx.save(); ctx.translate(shX, shY);
   if (state.mode==='scroll' && scroll){
     const D=32, p=scroll.t/D;
     const dx = scroll.side==='W'?1:scroll.side==='E'?-1:0;
@@ -929,14 +1349,46 @@ function frame(){
     ctx.drawImage(screenBG(scroll.toSc, scroll.toSr, phase), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
   } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
     ctx.fillStyle='#600000'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
+  } else if (state.mode==='cave' || state.mode==='caveout'){
+    // GRAPHICS_IMPROVEMENT_18: cave interior — old-man room dressing reused:
+    // black room, two flickering flames flanking the hint, Link at bottom-center
+    ctx.fillStyle='#000'; ctx.fillRect(0,PLAY_Y,256,176);
+    const fl=(state.frame>>3)%2;
+    drawSpriteAt(sprite('flame'), 5.5*TILE, 3.2*TILE+(fl?0:1));
+    drawSpriteAt(sprite('flame'), 9.5*TILE, 3.2*TILE+(fl?1:0));
+    drawText(ctx, state.caveHint, 128, PLAY_Y+5*TILE+4, '#f8f8f8', 1, 'center');
+    drawPlayer();
+    if (state.mode==='caveout'){ // dip out to black
+      ctx.fillStyle='rgba(0,0,0,'+Math.min(1,state.caveT/12)+')';
+      ctx.fillRect(0,PLAY_Y,256,176);
+    } else if (state.caveDip>0){ // dip in from black
+      ctx.fillStyle='rgba(0,0,0,'+(state.caveDip/12)+')';
+      ctx.fillRect(0,PLAY_Y,256,176);
+    }
   } else {
     ctx.drawImage(screenBG(state.sc, state.sr, phase), 0, PLAY_Y);
-    for(const it of floorItems) drawSpriteAt(sprite('heart'), it.x, it.y);
+    for(const it of floorItems) drawSpriteAt(sprite(it.type==='bombs'?'bomb':'heart'), it.x, it.y);
+    for(const b of bombObjs) drawSpriteAt(sprite('bomb'), b.x-8, b.y-8);
     if (!(state.mode==='dying' && state.deathT>=20)){ // Link dies alone: actors vanish after the flash
       for(const e of enemies) drawEnemy(e);
       for(const p of projectiles) drawProjectile(p);
     }
     for(const f of effects){
+      if (f.type==='flash'){ // enemy sprite drawn solid-white for the killing frame
+        const o=f.img.outlined||0;
+        ctx.drawImage(f.img, Math.round(f.x)-o, Math.round(f.y+PLAY_Y)-o);
+        continue;
+      }
+      if (f.type==='burst'){ drawDeathBurst(f); continue; }
+      if (f.type==='boom'){ // bomb blast ring
+        const r=(22-f.t)*1.6;
+        ctx.fillStyle=(f.t>>1)%2?'#f87800':'#f8d038';
+        ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r, 0, 7); ctx.fill();
+        ctx.fillStyle='#fff';
+        ctx.beginPath(); ctx.arc(f.x+8, PLAY_Y+f.y+8, r*0.5, 0, 7); ctx.fill();
+        continue;
+      }
+      if (f.type==='beamsplit'){ drawBeamSplit(f); continue; }
       ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8d038';
       const r=16-f.t;
       ctx.fillRect(f.x+8-r/2, PLAY_Y+f.y+8-r/2, 2, 2);
@@ -945,11 +1397,18 @@ function frame(){
       ctx.fillRect(f.x+8+r/2, PLAY_Y+f.y+8+r/2, 2, 2);
     }
     drawPlayer();
+    // GRAPHICS_IMPROVEMENT_18: occlusion sandwich — redraw the mouth's tile row
+    // and everything above it over Link so he visibly sinks into the opening
+    if (state.walkTy!=null && (state.mode==='walkin' || state.mode==='enter')){
+      const bg=screenBG(state.sc, state.sr, phase), hh=(state.walkTy+1)*TILE;
+      ctx.drawImage(bg, 0, 0, COLS*TILE, hh, 0, PLAY_Y, COLS*TILE, hh);
+    }
     if (state.mode==='enter'){ // fade to black as Link descends
       ctx.fillStyle='rgba(0,0,0,'+(1-state.enterTimer/60)+')';
       ctx.fillRect(0,PLAY_Y,256,176);
     }
   }
+  ctx.restore(); // end screen-shake translate
   drawHUD();
   if (state.mode==='dying' && state.deathT>100){ // alpha ramp to black under the poof
     ctx.fillStyle='rgba(0,0,0,'+Math.min(1,(state.deathT-100)/40)+')';
