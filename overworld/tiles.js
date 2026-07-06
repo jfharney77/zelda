@@ -2,32 +2,37 @@
 // Each tile: { solid, draw(g, x, y, phase, nb) } drawing 16x16 with chunky 2px fillRects.
 // nb (optional) = {N,S,E,W,NE,NW,SE,SW} neighbor chars for edge-transition art;
 // tiles render their classic isolated look when nb is omitted.
+// PALETTE DISCIPLINE (GRAPHICS_IMPROVEMENT_19): every color below must be a
+// value from ../nespal.js (the 54-color NES 2C02 master palette) or pure
+// black. nespal.js loads before this file in overworld.html, but this file
+// uses only literal snapped hexes so it never needs NESPAL at runtime
+// (harnesses/smoke tests load it standalone). Lint: node tools/palcheck.js
 'use strict';
 
 (function(){
   // Palette
-  var TAN   = '#e8b850'; // ground base
-  var TAND  = '#c08828'; // ground speckle / dark tan
+  var TAN   = '#fca044'; // ground base
+  var TAND  = '#ac7c00'; // ground speckle / dark tan
   var GRN   = '#00a800'; // tree leaf
-  var GRND  = '#005c00'; // tree dark leaf / trunk shadow
+  var GRND  = '#005800'; // tree dark leaf / trunk shadow
   var GRNL  = '#58d854'; // leaf highlight
-  var BRN   = '#a05018'; // rock brown
-  var BRND  = '#6c3410'; // rock dark
-  var BRNL  = '#d08850'; // rock light
-  var BLU   = '#2038ec'; // water
-  var BLUD  = '#101890'; // deep water
+  var BRN   = '#881400'; // rock brown
+  var BRND  = '#503000'; // rock dark
+  var BRNL  = '#f87858'; // rock light
+  var BLU   = '#0058f8'; // water
+  var BLUD  = '#0000bc'; // deep water
   var WHT   = '#fcfcfc'; // wave highlight / foam
-  var SND   = '#f8e0a0'; // sand
-  var SNDD  = '#d0a860'; // sand dots
-  var GRY   = '#9c9c9c'; // gravestone grey
-  var GRYD  = '#585858'; // gravestone dark
-  var GG    = '#88a068'; // armos grey-green
-  var GGD   = '#4c6038'; // armos dark
+  var SND   = '#fce0a8'; // sand
+  var SNDD  = '#fca044'; // sand dots
+  var GRY   = '#bcbcbc'; // gravestone grey
+  var GRYD  = '#787878'; // gravestone dark
+  var GG    = '#7c7c7c'; // armos grey-green
+  var GGD   = '#503000'; // armos dark
   var BLK   = '#000000';
-  var PLNK  = '#c07830'; // bridge plank
-  var PLNKD = '#804818'; // bridge plank shadow
-  var ROKS  = '#3c1c08'; // rock cast-shadow strip
-  var EMBR  = '#a04000'; // faint ember glow in cave/dungeon mouths
+  var PLNK  = '#ac7c00'; // bridge plank
+  var PLNKD = '#881400'; // bridge plank shadow
+  var ROKS  = '#503000'; // rock cast-shadow strip
+  var EMBR  = '#a81000'; // faint ember glow in cave/dungeon mouths
 
   // Walkable land classification for edge transitions: the walkable legend
   // chars (.spBDC) minus water-likes — 'B' is a bridge OVER water, so it does

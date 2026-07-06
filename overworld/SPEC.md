@@ -82,6 +82,10 @@ window.OW_TILES = {
 - Style: NES-like overworld palette (tan ground, green trees, brown rock,
   blue water, pale sand), chunky pixels (2px blocks read well). `D` and `C`
   draw as a black cave mouth in rock. Original art, drawn from scratch.
+- NES PALETTE DISCIPLINE: every opaque hex in `tiles.js` (and the engine) must
+  be an entry from `../nespal.js` — the 54-color NES 2C02 master palette — or
+  pure black; low-alpha `rgba(...)` overlays are exempt. Sprite art uses `PAL`
+  chars (already NES-snapped). Lint: `node ../tools/palcheck.js`.
 
 ## Enemies — `overworld/enemies.js` (one agent)
 

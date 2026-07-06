@@ -8,12 +8,16 @@
   body{display:flex;align-items:center;justify-content:center;flex-direction:column;}
   canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#000;}
   #note{color:#787878;font:12px monospace;margin-top:8px;text-align:center;}
+  /* GRAPHICS_IMPROVEMENT_20: CRT display filter overlay */
+  #stage{position:relative;}
+  #stage canvas{display:block;}
+  #crt{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none;}
 </style>
 </head>
 <body>
-<canvas id="game" width="256" height="232"></canvas>
+<div id="stage"><canvas id="game" width="256" height="232"></canvas><div id="crt"></div></div>
 <div id="note">
-  Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; M: music on/off &nbsp; Enter: start<br>
+  Arrows/WASD: move &nbsp; Z/Space: sword &nbsp; M: music on/off &nbsp; V: display filter &nbsp; Enter: start<br>
   Original fan homage — overworld. Step into a dungeon mouth to enter a labyrinth.<br>
   <a href="dungeon3d.html" style="color:#58f898">Explore the labyrinths in 3D &rarr;</a>
 </div>
@@ -38,8 +42,51 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 ctx.imageSmoothingEnabled = false;
+// GRAPHICS_IMPROVEMENT_20: optional CRT display filter (CSS-only, V cycles off/scanlines/crt)
+const crtEl = document.getElementById('crt');
+const CRT_MODES = ['off','scanlines','crt'];
+let crtMode = 'off';
+try { const v = localStorage.getItem('crtmode'); if (CRT_MODES.includes(v)) crtMode = v; } catch(e){}
+let crtScale = 1;
+function applyCrt(){
+  if (!crtEl || !crtEl.style) return;
+  const s = crtScale;
+  if (crtMode === 'off'){
+    crtEl.style.display = 'none';
+    crtEl.style.boxShadow = 'none';
+    crtEl.style.borderRadius = '0';
+    canvas.style.borderRadius = '0';
+    return;
+  }
+  crtEl.style.display = 'block';
+  // scanlines: one dark line per logical pixel row — repeat unit tracks the integer scale s
+  const line = Math.max(1, Math.round(s/3));
+  let img = 'repeating-linear-gradient(to bottom, transparent 0 '+(s-line)+'px, rgba(0,0,0,0.25) '+(s-line)+'px '+s+'px)';
+  let size = '100% '+s+'px';
+  if (crtMode === 'crt'){
+    // phosphor mask: faint vertical RGB triads, one stripe per logical pixel column
+    img += ', repeating-linear-gradient(to right, rgba(255,0,0,0.06) 0 '+s+'px, rgba(0,255,0,0.06) '+s+'px '+(2*s)+'px, rgba(0,0,255,0.06) '+(2*s)+'px '+(3*s)+'px)';
+    size += ', '+(3*s)+'px 100%';
+    crtEl.style.borderRadius = '8px';
+    canvas.style.borderRadius = '8px';
+    crtEl.style.boxShadow = 'inset 0 0 24px rgba(0,0,0,0.5)';
+  } else {
+    crtEl.style.borderRadius = '0';
+    canvas.style.borderRadius = '0';
+    crtEl.style.boxShadow = 'none';
+  }
+  crtEl.style.backgroundImage = img;
+  crtEl.style.backgroundSize = size;
+}
+function cycleCrt(){
+  crtMode = CRT_MODES[(CRT_MODES.indexOf(crtMode)+1)%CRT_MODES.length];
+  try { localStorage.setItem('crtmode', crtMode); } catch(e){}
+  applyCrt();
+  return crtMode==='off' ? 'CRT OFF' : crtMode==='scanlines' ? 'SCANLINES' : 'CRT MODE';
+}
 function fit(){ const s = Math.max(1, Math.floor(Math.min(window.innerWidth/256, (window.innerHeight-40)/232)));
-  canvas.style.width = (256*s)+'px'; canvas.style.height = (232*s)+'px'; }
+  canvas.style.width = (256*s)+'px'; canvas.style.height = (232*s)+'px';
+  crtScale = s; applyCrt(); }
 window.addEventListener('resize', fit); fit();
 
 const TILE=16, COLS=16, ROWS=11, HUD_H=56, PLAY_Y=HUD_H;
@@ -63,6 +110,21 @@ link_down:[
 ".....hhhhhh.....",
 ".....hhhhhh.....",
 ".....fkffkf.....",
+".....ffffff.....",
+"......ffff......",
+"....gggggggg....",
+"...fgggggggg....",
+"...fggggggggf...",
+"....gggggggg....",
+"....gggggggg....",
+".....gg..gg.....",
+".....hh..hh.....",
+],
+link_blink:[ // GRAPHICS_IMPROVEMENT_22: idle blink — link_down with eyes (k) closed to skin (f)
+"......hhhh......",
+".....hhhhhh.....",
+".....hhhhhh.....",
+".....ffffff.....",
 ".....ffffff.....",
 "......ffff......",
 "....gggggggg....",
@@ -314,6 +376,7 @@ const PAL_SWAPS = {
   hurtO: { g:'#e45c10' },                          // tunic -> orange
   hurtW: Object.fromEntries(Object.keys(PAL).filter(c=>c!=='k').map(c=>[c,'#f8f8f8'])), // all non-black -> white
   heartEmpty: { r:'#503000' },                     // spent heart container
+  heartLow: { r:'#f87858' },                       // GRAPHICS_IMPROVEMENT_25: low-health bright pulse
 };
 const sprCache = {};
 function rowsToCanvas(rows, flip, palSwap, outline){
@@ -442,9 +505,11 @@ const state = {
 };
 const player = {
   x:7.5*TILE, y:7*TILE, dir:'up',
-  hp:6, maxhp:6, bombs:4, atk:0, inv:0, dead:false, stepDist:0,
+  hp:6, maxhp:6, bombs:4, atk:0, inv:0, dead:false, stepDist:0, idleT:0,
 };
 let enemies=[], projectiles=[], floorItems=[], effects=[], bombObjs=[];
+// GRAPHICS_IMPROVEMENT_24: HUD acknowledgment timer (heart white-flash on heal)
+const hudFx={heartFlashT:0, heartIdx:0};
 let pendingDrops=[]; // heart drops queued to appear at death-burst frame 8
 let scroll=null;
 
@@ -458,6 +523,9 @@ window.addEventListener('keydown', e=>{
     toast(Music.enabled?'MUSIC ON':'MUSIC OFF');
     if (Music.enabled){ if (state.mode==='play') Music.start(); }
     else if (Music.track) Music.track.pause();
+  }
+  if (e.key.toLowerCase()==='v' && state.mode!=='register'){ // gated: name entry must not toggle the filter
+    toast(cycleCrt());
   }
   if (e.key==='Enter'){
     if (state.mode==='title'||state.mode==='dead') startGame();
@@ -517,9 +585,17 @@ function spawnEnemy(type){
            cool:def.cool ? def.cool[0]+Math.random()*(def.cool[1]-def.cool[0]) : 0,
            phase:'idle', vy:0, vx:0, y0:ty*TILE, a:Math.random()*6.28, rest:0};
   if (def.behavior==='burrower' || def.behavior==='water'){ e.phase='under'; e.t=30+Math.random()*90; }
+  // GRAPHICS_IMPROVEMENT_21: materialize over 24 frames, staggered 6/spawn-index.
+  // Burrowers (Leevers) and water dwellers (Zoras) already emerge by design.
+  else e.spawnT = -(enemies.length*6);
   enemies.push(e);
 }
+// GRAPHICS_IMPROVEMENT_21: spawn-in materialization — while spawning an enemy
+// runs no AI, deals no contact damage, and cannot be hurt by any weapon.
+const SPAWN_FRAMES=24;
+function isSpawning(e){ return e.spawnT!==undefined && e.spawnT<SPAWN_FRAMES; }
 function enemyUntouchable(e){
+  if (isSpawning(e)) return true; // not yet materialized
   const b=e.def.behavior;
   if ((b==='burrower'||b==='water') && e.phase!=='up') return true;
   if (b==='flyer' && e.rest<=0) return true; // invulnerable while spinning
@@ -540,6 +616,7 @@ function swordRect(){
 function hurtPlayer(dmg, srcx){
   if (player.inv>0 || player.dead) return;
   player.hp -= dmg; player.inv=60; sfx.hurt();
+  player.idleT=0; // GRAPHICS_IMPROVEMENT_22: damage cancels the idle fidget
   hitStop(4); shake(6,1);
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
@@ -565,7 +642,7 @@ function applyKnockback(e){
   e.kb={dx:dx*4, dy:dy*4, frames:4};
 }
 function hurtEnemy(e, dmg){
-  if (e.inv>0 || enemyUntouchable(e)) return false;
+  if (e.inv>0 || enemyUntouchable(e)) return false; // enemyUntouchable also covers spawn-in (GRAPHICS_IMPROVEMENT_21)
   e.hp-=dmg; e.inv=20; sfx.hit();
   hitStop(3); // sword/beam are the only damage sources up here
   if (e.hp>0) applyKnockback(e);
@@ -597,9 +674,12 @@ function startGame(){
 
 function updatePlayer(){
   if (player.inv>0) player.inv--;
+  // GRAPHICS_IMPROVEMENT_22: idle fidget timer — counts frames with no action;
+  // movement/attack/damage reset it below (and in hurtPlayer)
+  if (player.atk>0) player.idleT=0; else player.idleT++;
   if (player.atk>0){ player.atk--; }
   else if (held.attack() && !player._atkHeld){
-    player.atk=14; player._swungHit=new Set(); sfx.sword();
+    player.atk=14; player.idleT=0; player._swungHit=new Set(); sfx.sword();
     if (player.hp===player.maxhp){
       const [dx,dy]=DIRV[player.dir];
       projectiles.push({who:'link', type:'beam', x:player.x+6, y:player.y+6, vx:dx*3.2, vy:dy*3.2, w:4,h:4});
@@ -613,6 +693,7 @@ function updatePlayer(){
     if (held.up()) dy=-1; else if (held.down()) dy=1;
     else if (held.left()) dx=-1; else if (held.right()) dx=1;
     if (dx||dy){
+      player.idleT=0; // GRAPHICS_IMPROVEMENT_22: movement input cancels the idle fidget
       player.dir = dy<0?'up':dy>0?'down':dx<0?'left':'right';
       const sp=1.4;
       const nx=player.x+dx*sp, ny=player.y+dy*sp;
@@ -684,7 +765,13 @@ function updatePlayer(){
   const pbox={x:player.x+2,y:player.y+2,w:12,h:12};
   for(const it of [...floorItems]){
     if (overlap(pbox,{x:it.x,y:it.y,w:12,h:12})){
-      if (it.type==='heart'){ player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart(); }
+      if (it.type==='heart'){
+        const healed = player.hp < player.maxhp;
+        player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart();
+        // GRAPHICS_IMPROVEMENT_24: flash the heart cell that gained + absorb effect
+        if (healed){ hudFx.heartFlashT=8; hudFx.heartIdx=Math.ceil(player.hp/2)-1; }
+        effects.push({type:'absorb', spr:'heart', x:it.x, y:it.y, t:12, t0:12});
+      }
       else if (it.type==='bombs'){ player.bombs=Math.min(8, player.bombs+2); sfx.heart(); toast('BOMBS REPLENISHED'); }
       floorItems.splice(floorItems.indexOf(it),1);
     }
@@ -745,6 +832,7 @@ function updateEnemies(){
   const px=player.x, py=player.y;
   const pbox={x:px+2,y:py+3,w:12,h:12};
   for(const e of [...enemies]){
+    if (isSpawning(e)){ e.spawnT++; continue; } // GRAPHICS_IMPROVEMENT_21: materializing — no AI, no contact damage
     if (e.inv>0) e.inv--;
     if (e.stun>0){ e.stun--; continue; }
     if (e.kb && e.kb.frames>0){ // sword recoil: stagger back, stop flush at solids
@@ -849,6 +937,8 @@ function updateProjectiles(){
   const pbox={x:player.x+2,y:player.y+3,w:12,h:12};
   for(const p of [...projectiles]){
     p.x+=p.vx; p.y+=p.vy; p.t=(p.t||0)+1;
+    // GRAPHICS_IMPROVEMENT_23: ring buffer of last 3 positions for motion trails
+    (p.trail||(p.trail=[])).push({x:p.x,y:p.y}); if (p.trail.length>3) p.trail.shift();
     let dead=false;
     if (p.x<-8||p.x>COLS*TILE+8||p.y<-8||p.y>ROWS*TILE+8) dead=true;
     if (p.who==='enemy'){
@@ -981,12 +1071,45 @@ function drawPlayer(){
   else if (player.dir==='right') name='link_side';
   // attack pose overrides the walk frame for the whole swing; reverts the frame atk hits 0
   if (player.atk>0) name='link_atk_'+name.slice(5);
-  // distance-driven walk cycle: second frame every 8px walked; freezes when idle or pushed against a wall
-  else if (Math.floor(player.stepDist/8)%2===1) name+='2';
+  else {
+    // distance-driven walk cycle: second frame every 8px walked; freezes when idle or pushed against a wall
+    let frame2 = Math.floor(player.stepDist/8)%2===1;
+    // GRAPHICS_IMPROVEMENT_22: idle fidget — every 300 idle frames; every third one
+    // (900, 1800, ...) is a boot tap, the others a double-blink (facing down only).
+    // All frames are standing-compatible so any input cancels with no snap.
+    let blink=false;
+    if (state.mode==='play' && player.idleT>=300){
+      const p=player.idleT%300;
+      if (Math.floor(player.idleT/300)%3===0){ // boot tap: toggle walk frame every 10f for 60f (stepDist untouched)
+        if (p<60 && Math.floor(p/10)%2===1) frame2=!frame2;
+      } else if (player.dir==='down' && !frame2 && p<24 && (p<8||p>=16)){
+        blink=true; // double-blink: 8 closed / 8 open / 8 closed
+      }
+    }
+    if (blink) name='link_blink';
+    else if (frame2) name+='2';
+  }
   drawSpriteAt(sprite(name, flip, palSwap), player.x, player.y);
   drawSword();
 }
 function drawEnemy(e){
+  // GRAPHICS_IMPROVEMENT_21: 3-phase materialization — shimmer column (0-8),
+  // white-swap sprite (8-16), blink-in on alternate frames (16-24)
+  if (isSpawning(e)){
+    const t=e.spawnT;
+    if (t<0) return; // staggered start: not yet materializing
+    if (t<8){ // 4px vertical shimmer, grey/white every 2 frames
+      ctx.fillStyle = (t>>1)%2 ? '#787878' : '#fcfcfc';
+      ctx.fillRect(Math.round(e.x+e.w/2)-2, Math.round(e.y)+PLAY_Y, 4, Math.max(8,e.h));
+      return;
+    }
+    if (t<16){ // solid-white ghost of the sprite (existing hurtW palette swap)
+      drawSpriteAt(enemySprite(e.type, (state.frame>>3)%2, e.dir==='left', 'hurtW'), e.x, e.y);
+      return;
+    }
+    if ((t&1)===0) return; // blink-in: visible on alternate frames only
+    // fall through — draw the normal sprite on the visible blink frames
+  }
   const hs = (e.inv>0 && (state.frame>>1)%2===0) ? 'hurtW' : null; // white flash instead of invisibility
   const def=e.def;
   const hidden = (def.behavior==='burrower'||def.behavior==='water') && e.phase==='under';
@@ -1052,6 +1175,15 @@ function drawProjectile(p){
   } else if (p.type==='beam'){
     const f=(state.frame>>1)%2, ux=Math.sign(p.vx), uy=Math.sign(p.vy);
     const cx=Math.round(p.x)+1, cy=Math.round(y)+1; // art centered on the 4x4 hitbox center
+    // GRAPHICS_IMPROVEMENT_23: two ghost rects from the position ring buffer, oldest first.
+    // Fixed darker NES greens fake 25%/50% intensity — no globalAlpha, palette-honest.
+    if (p.trail){
+      const n=p.trail.length;
+      for(const [i,c] of [[n-3,'#005800'],[n-2,'#007800']]){
+        if (i<0) continue; const t=p.trail[i];
+        ctx.fillStyle=c; ctx.fillRect(Math.round(t.x), Math.round(t.y+PLAY_Y), 2, 2);
+      }
+    }
     if (ux!==0) ctx.drawImage(sprite(f?'beam_h1':'beam_h0', ux<0), cx-4, cy-4);
     else if (uy<0) ctx.drawImage(sprite(f?'beam_v1':'beam_v0'), cx-4, cy-4);
     else { // down: vertical mirror of the up-facing sprite
@@ -1171,10 +1303,10 @@ function bezel(x,y,w,h){
   ctx.fillRect(x,y+h,w+2,2); ctx.fillRect(x+w,y,2,h);
 }
 // HUD hearts from the actual heart sprite (8x6, cols 1-8 of a 16-wide canvas)
-function drawHeart(x,y,st){ // st: 'full' | 'half' | 'empty'
+function drawHeart(x,y,st,swap){ // st: 'full' | 'half' | 'empty'; swap: optional palette swap for the filled part
   const dim=sprite('heart',false,'heartEmpty');
   if (st==='empty'){ ctx.drawImage(dim,x,y); return; }
-  ctx.drawImage(sprite('heart'),x,y);
+  ctx.drawImage(sprite('heart',false,swap),x,y);
   if (st==='half') ctx.drawImage(dim,5,0,11,6,x+5,y,11,6); // right half in the empty color
 }
 function boxItem(x,y,label,item){
@@ -1216,15 +1348,21 @@ function drawHUD(){
   boxItem(166, 10, 'A', 'sword');
   drawText(ctx, '-LIFE-', 140, 31, '#f83800');
   const maxH=player.maxhp/2;
+  // GRAPHICS_IMPROVEMENT_25: at <=2 hp in play mode the filled heart(s) pulse bright
+  // red on a 16-frame cycle (the GRAPHICS_IMPROVEMENT_24 white gain-flash wins first)
+  const lowSwap = (player.hp<=2 && state.mode==='play' && (state.frame>>4)%2===0) ? 'heartLow' : null;
   for(let i=0;i<maxH;i++){
+    // GRAPHICS_IMPROVEMENT_24: the heart cell that just gained flashes white for 8 frames
+    if (hudFx.heartFlashT>0 && i===hudFx.heartIdx){ ctx.drawImage(sprite('heart',false,'hurtW'), 139+i*10, 42); continue; }
     const full = player.hp >= (i+1)*2, half = !full && player.hp===i*2+1;
-    drawHeart(139+i*10, 42, full?'full': half?'half':'empty');
+    drawHeart(139+i*10, 42, full?'full': half?'half':'empty', lowSwap);
   }
   if (state.msgTimer>0){
     const tw=String(state.msg).length*6;
     ctx.fillStyle='#000000'; ctx.fillRect(Math.round(128-tw/2)-2, HUD_H-14, tw+4, 9);
     drawText(ctx, state.msg, 128, HUD_H-13, '#f8f8f8', 1, 'center');
   }
+  if (hudFx.heartFlashT>0) hudFx.heartFlashT--;
 }
 
 // ---------------- screens ----------------
@@ -1380,6 +1518,22 @@ function frame(){
         ctx.drawImage(f.img, Math.round(f.x)-o, Math.round(f.y+PLAY_Y)-o);
         continue;
       }
+      if (f.type==='absorb'){ // GRAPHICS_IMPROVEMENT_24: pickup rises + shrinks, sparks converge
+        const age=f.t0-f.t, s=sprite(f.spr);
+        const cx=f.x+s.width/2, cy=f.y+s.height/2;
+        if (age<=6){ // frames 0-6: rise 4px while shrinking 75% -> 50%
+          const sc=age<4?0.75:0.5, w=Math.round(s.width*sc), h=Math.round(s.height*sc);
+          const rise=Math.round(age*4/6);
+          ctx.drawImage(s, Math.round(cx-w/2), Math.round(PLAY_Y+cy-h/2-rise), w, h);
+        }
+        if (age>=4 && age<=10){ // frames 4-10: 4 white 1px sparks converge from 6px radius
+          const r=(10-age);
+          ctx.fillStyle='#fcfcfc';
+          for(const [dx,dy] of [[1,1],[-1,1],[1,-1],[-1,-1]])
+            ctx.fillRect(Math.round(cx+dx*r*0.707), Math.round(PLAY_Y+cy+dy*r*0.707), 1, 1);
+        }
+        continue;
+      }
       if (f.type==='burst'){ drawDeathBurst(f); continue; }
       if (f.type==='boom'){ // bomb blast ring
         const r=(22-f.t)*1.6;
@@ -1410,6 +1564,14 @@ function frame(){
     }
   }
   ctx.restore(); // end screen-shake translate
+  // GRAPHICS_IMPROVEMENT_25: low-health alarm — 4px dark-red tinge framing the playfield,
+  // breathing on the hearts' 16-frame cycle. rgba overlay route (overlays are palcheck-exempt).
+  // Play mode only: 'dying' has its own red flash and can never coincide with this.
+  if (state.mode==='play' && player.hp<=2 && (state.frame>>4)%2===0){
+    ctx.fillStyle='rgba(96,0,0,0.3)';
+    ctx.fillRect(0,PLAY_Y,256,4); ctx.fillRect(0,228,256,4);
+    ctx.fillRect(0,PLAY_Y+4,4,168); ctx.fillRect(252,PLAY_Y+4,4,168);
+  }
   drawHUD();
   if (state.mode==='dying' && state.deathT>100){ // alpha ramp to black under the poof
     ctx.fillStyle='rgba(0,0,0,'+Math.min(1,(state.deathT-100)/40)+')';
