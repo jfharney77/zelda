@@ -85,6 +85,14 @@
     }
   }
 
+  // GRAPHICS_IMPROVEMENT_31: tile-level tuft predicate, shared with the engine.
+  // True when ground tile (tx,ty) sprouts a grass tuft (~1 in 6). The '.' draw
+  // below consults this same function, so the engine's rustle-particle test and
+  // the rendered tufts can never disagree. Tile coords only — deterministic.
+  window.OW_HASH_TUFT = function(tx, ty){
+    return (((tx*53 + ty*97) % 6) + 6) % 6 === 0;
+  };
+
   window.OW_TILES = {
 
     // ---- walkable ----
@@ -92,10 +100,11 @@
     '.': { solid:false, draw:function(g,x,y,phase){
       ground(g,x,y);
       // ~1-in-6 tiles sprout a 2px grass tuft that sways with the wind:
-      // leans left on phases 0-1, right on 2-3. Position and presence hash
+      // leans left on phases 0-1, right on 2-3. Presence gated by the shared
+      // OW_HASH_TUFT tile hash (GRAPHICS_IMPROVEMENT_31); position hashes
       // from tile coords only — deterministic, so scrolling never shimmers.
       var tx = x>>4, ty = y>>4;
-      if ((((tx*53 + ty*97) % 6) + 6) % 6 === 0){
+      if (window.OW_HASH_TUFT(tx, ty)){
         var px = x + 4 + ((((tx*7 + ty*13) % 8) + 8) % 8);
         var lean = (phase < 2) ? -1 : 1;
         g.fillStyle = GRND;

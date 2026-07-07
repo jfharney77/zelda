@@ -95,8 +95,270 @@ const WORLD_W=16, WORLD_H=8, START_SC=7, START_SR=7;
 // GRAPHICS_IMPROVEMENT_12: hit-stop & screen shake (consts allow A/B toggling)
 const HITSTOP=true, SHAKE=true;
 let stopT=0, shakeT=0, shakeMag=0;
+let settleT=0; // GRAPHICS_IMPROVEMENT_37: post-scroll landing settle (control gated N frames)
 function hitStop(n){ if (HITSTOP) stopT=Math.min(12, Math.max(stopT, n)); } // never stacks past 12
 function shake(t,mag){ if (!SHAKE) return; shakeT=Math.max(shakeT,t); shakeMag=Math.min(3, Math.max(shakeMag,mag)); }
+
+// GRAPHICS_IMPROVEMENT_26: drifting cloud shadows (overworld only).
+// Two blobby shapes drift WSW->ENE, world-anchored so walking across screen
+// boundaries never resets them. With CLOUDS=false rendering is pixel-identical.
+const CLOUDS=true;
+function cloudsVisible(){
+  // GRAPHICS_IMPROVEMENT_27: day/night hook wired — no sun at night, no shadows.
+  return CLOUDS && !nightNow();
+}
+function makeCloudShadow(cells){
+  // ~40x24 irregular cluster of overlapping rects on a 4px grid so the edges
+  // read as pixelated steps, not smooth curves.
+  const c=document.createElement('canvas'); c.width=40; c.height=24;
+  const g=c.getContext('2d');
+  g.fillStyle='#000';
+  for(const [x,y,w,h] of cells) g.fillRect(x*4, y*4, w*4, h*4);
+  // Flatten the overlaps to one uniform alpha: rgba(0,0,0,0.18) everywhere.
+  g.globalCompositeOperation='source-in';
+  g.fillStyle='rgba(0,0,0,0.18)';
+  g.fillRect(0,0,40,24);
+  return c;
+}
+const cloudShadows=[ // rects in 4px cells on a 10x6 grid
+  makeCloudShadow([[2,0,5,2],[1,1,7,3],[0,2,6,3],[5,2,4,2],[3,4,4,2],[7,1,2,3]]),
+  makeCloudShadow([[3,0,4,2],[1,1,6,2],[0,3,5,2],[4,2,5,3],[7,3,3,2],[2,4,3,2]]),
+];
+function drawCloudShadows(){
+  const WPX=WORLD_W*COLS*TILE;          // world width in px: 16*256
+  const BAND=ROWS*TILE;                 // playfield height: 176
+  for(let i=0;i<2;i++){
+    const img=cloudShadows[i];
+    // World-anchored drift: worldX = state.frame*0.12 + base, wrapped mod the
+    // world width; the screen sees it at worldX - sc*256 (worldX = sc*256 + x),
+    // so a shadow half off one screen's edge is half on the neighbor's.
+    // Second shadow offset by half the world so coverage feels irregular.
+    const wx=((i*WPX/2 + state.frame*0.12) % WPX + WPX) % WPX;
+    const sx=((wx - state.sc*COLS*TILE + img.width) % WPX + WPX) % WPX - img.width;
+    if (sx >= COLS*TILE) continue;      // not over this screen
+    // Slow northward creep gives the WSW->ENE heading; wraps over the playfield band.
+    const wy=((i*97 + 40 - state.frame*0.045) % (BAND+img.height) + BAND+img.height) % (BAND+img.height) - img.height;
+    ctx.drawImage(img, Math.round(sx), PLAY_Y + Math.round(wy));
+  }
+}
+
+// GRAPHICS_IMPROVEMENT_27: dawn/dusk ambient tint cycle (overworld only).
+// 4 stages over ~8 min of real time: DAY -> DUSK -> NIGHT -> DAWN -> DAY.
+// Each boundary blends over ~10s by stepping through 4 intermediate
+// intensities (stepped, not continuous — this is an 8-bit game). Rendered as
+// full-playfield rgba washes after all playfield content, before the HUD.
+// With DAYCYCLE=false the game is permanent DAY, pixel-identical to today.
+const DAYCYCLE=true;
+const DAY_STAGE_F=7200;  // frames per stage at 60fps (~120s; full cycle ~8 min)
+const DAY_BLEND_F=600;   // ~10s transition window at the end of each stage
+let dayFrames=0;         // cycle clock — pauses in title/dead (advanced in frame())
+function dayStage(){
+  // {a,b,k}: weight (1-k) on stage a, k on the next stage b (0=DAY 1=DUSK 2=NIGHT 3=DAWN).
+  // k steps 0 -> 0.2/0.4/0.6/0.8 -> 1 across the blend window: 4 intermediate steps.
+  if (!DAYCYCLE) return {a:0, b:1, k:0};
+  const t=dayFrames % (4*DAY_STAGE_F);
+  const s=Math.floor(t/DAY_STAGE_F), u=t%DAY_STAGE_F;
+  const into=u-(DAY_STAGE_F-DAY_BLEND_F);
+  const k = into<0 ? 0 : Math.min(1, (Math.floor(into/(DAY_BLEND_F/5))+1)/5);
+  return {a:s, b:(s+1)%4, k};
+}
+function nightNow(){ // any NIGHT presence (including its stepped blend edges)
+  const d=dayStage();
+  return (d.a===2 && d.k<1) || (d.b===2 && d.k>0);
+}
+function drawDayTint(){
+  // Playfield-only washes (never the HUD), drawn after the shake restore so
+  // they sit over every sprite/effect. Overworld modes only: the tint holds
+  // through scroll (over the two-screen composite) and the walk-in/enter
+  // sequences; title/cave/dead/dying render untinted.
+  if (!DAYCYCLE) return;
+  if (!(state.mode==='play'||state.mode==='scroll'||state.mode==='walkin'||state.mode==='enter')) return;
+  const d=dayStage();
+  const w=[0,0,0,0]; w[d.a]+=1-d.k; w[d.b]+=d.k; // per-stage weights; DAY (w[0]) draws nothing
+  const washes=[];
+  if (w[1]>0) washes.push('rgba(200,80,0,'+(0.12*w[1]).toFixed(3)+')');   // DUSK amber
+  if (w[2]>0){ washes.push('rgba(0,0,80,'+(0.28*w[2]).toFixed(3)+')');    // NIGHT deep blue...
+               washes.push('rgba(0,0,0,'+(0.15*w[2]).toFixed(3)+')'); }   // ...plus darkening
+  if (w[3]>0) washes.push('rgba(255,160,120,'+(0.10*w[3]).toFixed(3)+')');// DAWN pale rose
+  for(const c of washes){ ctx.fillStyle=c; ctx.fillRect(0, PLAY_Y, COLS*TILE, ROWS*TILE); }
+}
+// NIGHT entrance beacons: the tile-drawn ember flickers live in cached screen
+// backgrounds and can't scale per time-of-day, so the engine overdraws a 2x
+// ember at every D/C mouth, visible on EVERY water phase — entrances as beacons.
+function drawNightEmbers(phase){
+  for(const m of mouthTiles){ // GRAPHICS_IMPROVEMENT_41: shared per-screen D/C scan
+    const x=m.tx*TILE, y=PLAY_Y+m.ty*TILE+(m.ch==='C'?1:0); // cave mouths sit 1px lower
+    const bob=(phase%2)?1:0;                          // same slow bob as the tile ember
+    ctx.fillStyle='#a81000';                          // EMBR glow, 2x the tile's 2x2
+    ctx.fillRect(x+6, y+8+bob, 4, 4);
+    ctx.fillStyle=(phase%2)?'#f83800':'#e45c10';      // hot core flickers between reds
+    ctx.fillRect(x+7, y+9+bob, 2, 2);
+  }
+}
+
+// GRAPHICS_IMPROVEMENT_41: entrance proximity glow (overworld only).
+// Standing beside a dungeon (D) or cave (C) mouth lights a soft stepped glow
+// centered on the tile: within 24px of the tile center the outer 10px band
+// appears, within 16px the 6px inner band joins, and within 10px the mouth
+// ember doubles its flicker rate and sheds rising spark pixels. Dungeons glow
+// warm ember-orange; caves a cooler pale yellow. Drawn over the background,
+// under sprites. Suppressed during scroll/walkin/cave/enter and at NIGHT —
+// the beacon embers (spec 27) already own the mouths then. All computation
+// is skipped when the screen has no D/C tile (mouthTiles is precomputed on
+// enterScreen and shared with drawNightEmbers above).
+// With ENTRANCE_GLOW=false rendering is pixel-identical to before.
+const ENTRANCE_GLOW=true;
+let mouthTiles=[];  // [{tx,ty,ch}] D/C tiles on the current screen
+let glowSparks=[];  // {x,y0,t} 1px sparks rising 6px over 20 frames
+let glowSparkT=0;   // spawn clock — one 2-spark burst every 30 frames at step 3
+function scanMouthTiles(){
+  mouthTiles=[]; glowSparks=[]; glowSparkT=0;
+  if (!curScr) return;
+  for(let ty=0;ty<ROWS;ty++)for(let tx=0;tx<COLS;tx++){
+    const ch=tileChar(curScr,tx,ty);
+    if (ch==='D'||ch==='C') mouthTiles.push({tx,ty,ch});
+  }
+}
+function glowActive(){
+  // play mode only (never scroll/walkin/cave/enter), never during NIGHT
+  // (defensive: with DAYCYCLE off, nightNow() is always false anyway)
+  return ENTRANCE_GLOW && state.mode==='play' &&
+         !(DAYCYCLE && nightNow()) && mouthTiles.length>0;
+}
+function nearestMouth(){
+  // nearest D/C tile center within the 24px outer step of Link's center
+  let best=null;
+  for(const m of mouthTiles){
+    const d=Math.hypot(m.tx*TILE+8-(player.x+8), m.ty*TILE+8-(player.y+8));
+    if (d<=24 && (!best || d<best.d)) best={tx:m.tx, ty:m.ty, ch:m.ch, d};
+  }
+  return best;
+}
+function updateEntranceGlow(){
+  for(const s of [...glowSparks])
+    if (++s.t>=20) glowSparks.splice(glowSparks.indexOf(s),1);
+  if (!glowActive()){ glowSparkT=0; return; }
+  const m=nearestMouth();
+  if (!m || m.d>10){ glowSparkT=0; return; } // sparks only at the closest step
+  if (++glowSparkT%30===0){ // heat rising from the deep: 2 sparks at the mouth
+    const my=m.ty*TILE+(m.ch==='C'?10:9); // spawn at the tile ember's row
+    glowSparks.push({x:m.tx*TILE+7, y0:my,   t:0});
+    glowSparks.push({x:m.tx*TILE+9, y0:my+1, t:0});
+  }
+}
+function drawEntranceGlow(){
+  if (!glowActive()) return;
+  const m=nearestMouth();
+  if (m){
+    const cx=m.tx*TILE+8, cy=PLAY_Y+m.ty*TILE+8, warm=m.ch==='D';
+    // stepped approach curve: 24px lights the outer band, 16px adds the inner
+    ctx.fillStyle=warm?'rgba(248,150,60,0.10)':'rgba(230,210,120,0.10)';
+    ctx.fillRect(cx-10, cy-10, 20, 20);
+    if (m.d<=16){
+      ctx.fillStyle=warm?'rgba(248,180,80,0.16)':'rgba(230,210,120,0.16)';
+      ctx.fillRect(cx-6, cy-6, 12, 12);
+    }
+    if (m.d<=10){
+      // the tile-baked ember flickers on (frame>>3)%2 inside the cached
+      // background and can't be retimed, so at the threshold the engine
+      // blacks out its 2x4 cell (mouth interior is pure black — invisible)
+      // and redraws the same ember keyed to frame>>2: double the flicker.
+      const x=m.tx*TILE, y=PLAY_Y+m.ty*TILE+(m.ch==='C'?1:0);
+      ctx.fillStyle='#000';
+      ctx.fillRect(x+7, y+9, 2, 4); // covers both bob positions
+      if ((state.frame>>2)%2===1){
+        ctx.fillStyle='#a81000';    // EMBR, same as the tile ember
+        ctx.fillRect(x+7, y+9+((state.frame>>2)%4===3?2:0), 2, 2);
+      }
+    }
+  }
+  ctx.fillStyle='#e45c10'; // ember-orange spark pixels
+  for(const s of glowSparks)
+    ctx.fillRect(s.x, PLAY_Y+s.y0-Math.round(s.t*6/20), 1, 1);
+}
+
+// GRAPHICS_IMPROVEMENT_31: grass rustle leaf particles (overworld only).
+// Moving across a tufted ground '.' tile — same window.OW_HASH_TUFT tile hash
+// tiles.js consults to place the visible tufts, so engine and art can never
+// disagree — kicks up 1px leaf flecks: two per burst (one left, one right),
+// arcing ~3px up-and-outward under slight gravity over 14 frames, fading to
+// skip-draw on the last 4. Link bursts every 10 frames of tufted movement,
+// walker enemies (Moblins crashing through brush) every 20. Hard cap 8 live
+// leaves, oldest evicted. Grass only: sand/path/bridge never rustle.
+// With RUSTLE=false rendering is pixel-identical to before.
+const RUSTLE=true, LEAF_MAX=8, LEAF_LIFE=14;
+let leaves=[];  // {x,y,vx,vy,t,c} in playfield px
+let rustleT=0;  // frames of Link actually moving over tufted grass
+function tuftAt(px,py){ // is the tile under foot-point (px,py) tufted grass?
+  const tx=Math.floor(px/TILE), ty=Math.floor(py/TILE);
+  if (tx<0||tx>=COLS||ty<0||ty>=ROWS) return false;
+  return tileChar(curScr,tx,ty)==='.' &&
+         !!(window.OW_HASH_TUFT && window.OW_HASH_TUFT(tx,ty));
+}
+function spawnLeaves(fx,fy){
+  // vy0=-0.85 vs gravity 0.12/frame peaks ~3px above the spawn point mid-arc
+  // and settles back near the baseline as the 14-frame life ends
+  leaves.push({x:fx-1, y:fy, vx:-0.3, vy:-0.85, t:0, c:'#007800'}); // dark leaf green
+  leaves.push({x:fx+1, y:fy, vx: 0.3, vy:-0.85, t:0, c:'#58d854'}); // light leaf green
+  while (leaves.length>LEAF_MAX) leaves.shift(); // cap 8 — oldest evicted
+}
+function updateLeaves(){
+  for(const lf of [...leaves]){
+    lf.x+=lf.vx; lf.y+=lf.vy; lf.vy+=0.12;
+    if (++lf.t>=LEAF_LIFE) leaves.splice(leaves.indexOf(lf),1);
+  }
+}
+function drawLeaves(){
+  for(const lf of leaves){
+    if (lf.t>=LEAF_LIFE-4 && (state.frame&1)) continue; // last 4 frames: skip-draw fade
+    ctx.fillStyle=lf.c;
+    ctx.fillRect(Math.round(lf.x), PLAY_Y+Math.round(lf.y), 1, 1);
+  }
+}
+
+// GRAPHICS_IMPROVEMENT_32: fading footprints on sand (overworld only).
+// When Link's foot point (player.x+8, player.y+12 — the same convention the
+// leaf system uses) ENTERS a new tile whose char is 's', a footprint is
+// recorded there: two 2x1 rects in the tileset's dark-sand accent, offset
+// ±1px perpendicular to travel per stride (stepDist parity), oriented by dir
+// (vertical travel: rects side by side; horizontal: stacked). Prints age out
+// in 2 steps — full to 300 frames, a single-rect remnant to 600, then gone.
+// Ring buffer caps 24 per screen; all prints clear on screen exit. Leevers
+// rising through sand scatter a 4-print circle at the emergence point.
+// Color: sand base SND (fce0a8) ~20% darker is ~cab386; the spec's
+// 'c89860-family' nearest NES 2C02 entry is fca044 (p27) — the tileset's
+// own SNDD sand-dot accent, so prints read as disturbed sand, palette-honest.
+// With PRINTS=false rendering is pixel-identical to before.
+const PRINTS=true, PRINT_MAX=24, PRINT_FULL=300, PRINT_GONE=600;
+const PRINT_COL='#fca044'; // == tiles.js SNDD (dark sand)
+let prints=[];      // ring buffer of {x,y,dir,age} in playfield px
+let printTile=null; // 'tx,ty' the foot point last occupied — prints fire on tile ENTRY only
+function sandAt(px,py){ // is the tile under foot-point (px,py) sand? ('.'/p/B never print)
+  const tx=Math.floor(px/TILE), ty=Math.floor(py/TILE);
+  if (tx<0||tx>=COLS||ty<0||ty>=ROWS) return false;
+  return tileChar(curScr,tx,ty)==='s';
+}
+function addPrint(x,y,dir){
+  prints.push({x,y,dir,age:0});
+  if (prints.length>PRINT_MAX) prints.shift(); // cap 24 — oldest evicted
+}
+function updatePrints(){
+  for(let i=prints.length-1;i>=0;i--) if (++prints[i].age>=PRINT_GONE) prints.splice(i,1);
+}
+function drawPrints(){
+  ctx.fillStyle=PRINT_COL;
+  for(const p of prints){
+    const remnant=p.age>=PRINT_FULL;             // fade step 2: single rect until 600
+    const x=Math.round(p.x), y=PLAY_Y+Math.round(p.y);
+    if (p.dir==='up'||p.dir==='down'){           // vertical travel: rects side by side
+      ctx.fillRect(x-2, y, 2, 1);
+      if (!remnant) ctx.fillRect(x+1, y, 2, 1);
+    } else {                                     // horizontal travel: rects stacked
+      ctx.fillRect(x, y-2, 2, 1);
+      if (!remnant) ctx.fillRect(x, y+1, 2, 1);
+    }
+  }
+}
 
 // ---------------- palette + Link sprites (identical to the dungeon game) ----------------
 const PAL = {
@@ -499,13 +761,19 @@ const state = {
   frame:0, msg:null, msgTimer:0, deathT:0,
   titleFade:30,           // GRAPHICS_IMPROVEMENT_16: black->scene ramp on title show
   visited:new Set(), enterTimer:0, enterLevel:0, owBombed:new Set(),
+  reveal:{},              // GRAPHICS_IMPROVEMENT_43: {cellKey:frameStamp} — session-scoped minimap ping
   // GRAPHICS_IMPROVEMENT_18: diegetic entry — Link walks up into the mouth
   walkT:0, walkTy:null, walkNext:null,   // walk-in frames left, mouth tile row, {kind,...}
   caveHint:'', caveDip:0, caveT:0, caveRet:null, // interior text, fade-in dip, exit-dip timer, overworld return pos
+  // GRAPHICS_IMPROVEMENT_50: region-name banners
+  regionsSeen:new Set(), curRegion:null, banner:null, bannerQueue:null, bannerStartDelay:0,
 };
 const player = {
   x:7.5*TILE, y:7*TILE, dir:'up',
   hp:6, maxhp:6, bombs:4, atk:0, inv:0, dead:false, stepDist:0, idleT:0,
+  beamSwing:false, beamFlash:0, // GRAPHICS_IMPROVEMENT_39: beam-ready blade shimmer state
+  // GRAPHICS_IMPROVEMENT_29: wall-push feedback state
+  pushT:0, pushDir:'down', pushOX:0, pushOY:0, pushSide:1,
 };
 let enemies=[], projectiles=[], floorItems=[], effects=[], bombObjs=[];
 // GRAPHICS_IMPROVEMENT_24: HUD acknowledgment timer (heart white-flash on heal)
@@ -526,6 +794,12 @@ window.addEventListener('keydown', e=>{
   }
   if (e.key.toLowerCase()==='v' && state.mode!=='register'){ // gated: name entry must not toggle the filter
     toast(cycleCrt());
+  }
+  // GRAPHICS_IMPROVEMENT_42: any key wakes the title — exits attract instantly
+  // and resets the idle counter. Runs before the Enter check so Enter still
+  // starts the game directly from either title or attract.
+  if (state.mode==='title'){
+    if (attract.on) attractEnd(); else attract.idle=0;
   }
   if (e.key==='Enter'){
     if (state.mode==='title'||state.mode==='dead') startGame();
@@ -561,12 +835,255 @@ function randomWalkableTile(pred){
   return [7,5];
 }
 
+// GRAPHICS_IMPROVEMENT_33: water ripple rings — expanding stepped rectangular
+// outlines wherever the water is disturbed (Zora surface/submerge, projectile
+// splashdowns, idle fish blips on lake screens). Rings live in the effects
+// array as type 'ripple' (so they tick and clear with everything else) but
+// render in their own pass above the water surface and below every sprite.
+// Coarse tile clip (Improvement 30 style) keeps them off land. #b8b8f8 (NES
+// p32) is the nearest palette entry to the spec's pale blue. Cap 6 live.
+const RIPPLES=true;
+const RIPPLE_COLOR='#b8b8f8';
+const RIPPLE_MAX=6;
+let waterTiles=[];   // [tx,ty] W tiles of the current screen (idle-blip pool)
+let idleRippleT=0;   // frames until the next idle blip
+function addRipple(cx, cy, opts){
+  if (!RIPPLES) return;
+  let live=0; for(const f of effects) if (f.type==='ripple') live++;
+  if (live>=RIPPLE_MAX) return;
+  const o=opts||{}, life=o.life||24;
+  // delay>0 holds the ring invisible (t>t0) — the concentric second ring
+  effects.push({type:'ripple', cx, cy, t:life+(o.delay||0), t0:life,
+                maxW:o.maxW||20, maxH:o.maxH||12});
+}
+function scanWaterTiles(){
+  waterTiles=[];
+  for(let ty=0;ty<ROWS;ty++)for(let tx=0;tx<COLS;tx++)
+    if (tileChar(curScr,tx,ty)==='W') waterTiles.push([tx,ty]);
+  idleRippleT=90+Math.floor(Math.random()*91);
+}
+function updateRipples(){ // idle ambiance only — ring lifetimes tick with effects
+  if (waterTiles.length<30) return; // small ponds stay still
+  if (--idleRippleT>0) return;
+  idleRippleT=90+Math.floor(Math.random()*91); // next blip in 90-180 frames
+  // hashed water position — a fish under the surface, not pure noise
+  const h=((state.frame*2654435761)^(state.sc*73856093)^(state.sr*19349663))>>>0;
+  const [tx,ty]=waterTiles[h%waterTiles.length];
+  addRipple(tx*TILE+8, ty*TILE+8, {life:8, maxW:8, maxH:5});
+}
+function drawRipples(){
+  for(const f of effects){
+    if (f.type!=='ripple' || f.t>f.t0) continue; // delayed ring not yet born
+    const age=f.t0-f.t;
+    const step=Math.min(3, Math.floor(age*4/f.t0)); // 4 discrete size steps
+    const w=Math.round(4+(f.maxW-4)*step/3), h=Math.round(3+(f.maxH-3)*step/3);
+    const x0=Math.round(f.cx-w/2), y0=Math.round(f.cy-h/2);
+    // coarse clip: union of W tiles under the ring box keeps it off land
+    const tx0=Math.max(0,Math.floor(x0/TILE)), tx1=Math.min(COLS-1,Math.floor((x0+w-1)/TILE));
+    const ty0=Math.max(0,Math.floor(y0/TILE)), ty1=Math.min(ROWS-1,Math.floor((y0+h-1)/TILE));
+    ctx.save();
+    ctx.beginPath();
+    let clipped=0;
+    for(let ty=ty0;ty<=ty1;ty++)for(let tx=tx0;tx<=tx1;tx++)
+      if (tileChar(curScr,tx,ty)==='W'){ ctx.rect(tx*TILE, PLAY_Y+ty*TILE, TILE, TILE); clipped++; }
+    if (!clipped){ ctx.restore(); continue; } // ring sits fully on land — nothing to draw
+    ctx.clip();
+    if (step===3) ctx.globalAlpha=0.6; // final step dissipates into the shimmer
+    ctx.fillStyle=RIPPLE_COLOR;
+    ctx.fillRect(x0+1, PLAY_Y+y0,     w-2, 1); // top    — corners left open:
+    ctx.fillRect(x0+1, PLAY_Y+y0+h-1, w-2, 1); // bottom   8-bit circles are
+    ctx.fillRect(x0,     PLAY_Y+y0+1, 1, h-2); // left     rectangles with
+    ctx.fillRect(x0+w-1, PLAY_Y+y0+1, 1, h-2); // right    stepped corners
+    ctx.restore();
+  }
+}
+
+// GRAPHICS_IMPROVEMENT_44: waterfall mist. The falls (Improvement 7) drop into a
+// clean seam; this adds atmosphere at the impact point. Engine-side (mist must
+// overlap MULTIPLE tiles): for each waterfall column ('F') on the screen, find
+// the bottommost F — that tile's lower edge is the base. Up to 2 base columns
+// per screen are supported; extras are clamped. Three parts, all suppressed
+// during scroll (they live in the non-scroll composite branch):
+//   1. Mist — 6 rising 1-2px pixels per base in a 12px fan, drifting up 2-5px
+//      over 20-30 frame lives on staggered respawn timers. A per-screen-seeded
+//      PRNG makes re-entry pixel-identical (no shimmer on a second scroll-in).
+//   2. Churn — a 3px band of alternating white/pale-blue dashes on the water
+//      directly below the base, marching with the global phase.
+//   3. Rainbow wink — a 3px red/yellow/blue diagonal 8px beside the base, shown
+//      only on phase 3 of every OTHER 32-frame cycle: a blink-and-miss flourish.
+// Global mist-particle cap 16 (max reachable is 2*6=12). MIST_BLUE #a4e4fc is
+// NES p31, the nearest palette entry to a pale sky-blue (run tools/palcheck.js).
+const MIST=true;
+const MIST_WHITE='#fcfcfc';   // NES p30
+const MIST_BLUE='#a4e4fc';    // NES p31 — nearest palette entry to pale blue
+const MIST_CAP=16;            // global mist-particle cap
+let mistBases=[];     // [{tx,ty}] up to 2 waterfall base columns (bottommost F)
+let mistParticles=[]; // {b,x0,baseY,vx,rise,life,size,c,t}
+let mistRng=0;        // xorshift32 state, reseeded per screen for determinism
+function mistRand(){  // deterministic 0..1
+  mistRng^=mistRng<<13; mistRng>>>=0;
+  mistRng^=mistRng>>17;
+  mistRng^=mistRng<<5;  mistRng>>>=0;
+  return mistRng/4294967296;
+}
+function spawnMistParticle(b, initAge){
+  if (mistParticles.length>=MIST_CAP) return;
+  const cx=b.tx*TILE+8, baseY=(b.ty+1)*TILE, life=20+Math.floor(mistRand()*11);
+  mistParticles.push({
+    b, baseY,
+    x0:  cx-6+Math.floor(mistRand()*13),     // 12px-wide fan at the base
+    vx:  (mistRand()-0.5)*0.3,               // slight lateral drift
+    rise:2+Math.floor(mistRand()*4),         // total 2-5px rise over its life
+    size:1+Math.floor(mistRand()*2),         // 1-2px pixel
+    c:   mistRand()<0.5?MIST_WHITE:MIST_BLUE,
+    life,
+    t:   initAge!=null ? initAge : 0,        // stagger: start mid-life
+  });
+}
+function scanBaseTiles(){ // precompute waterfall bases (shared with mouth scan)
+  mistBases=[]; mistParticles=[];
+  if (!curScr) return;
+  for(let tx=0; tx<COLS && mistBases.length<2; tx++){
+    let by=-1;
+    for(let ty=0;ty<ROWS;ty++) if (tileChar(curScr,tx,ty)==='F') by=ty;
+    if (by>=0) mistBases.push({tx, ty:by});
+  }
+  // deterministic seed: identical mist on every entry to this screen
+  mistRng=((state.sc*73856093)^(state.sr*19349663)^0x9e3779b9)>>>0 || 1;
+  for(const b of mistBases)
+    for(let i=0;i<6;i++){                     // 6 particles/base, staggered ages
+      const life=20; spawnMistParticle(b, Math.floor(mistRand()*life));
+    }
+}
+function updateMist(){
+  if (!MIST || mistBases.length===0) return;
+  for(const p of mistParticles){
+    if (++p.t>=p.life){                        // respawn in-place, deterministic
+      const cx=p.b.tx*TILE+8;
+      p.life=20+Math.floor(mistRand()*11);
+      p.x0=cx-6+Math.floor(mistRand()*13);
+      p.vx=(mistRand()-0.5)*0.3;
+      p.rise=2+Math.floor(mistRand()*4);
+      p.size=1+Math.floor(mistRand()*2);
+      p.c=mistRand()<0.5?MIST_WHITE:MIST_BLUE;
+      p.t=0;
+    }
+  }
+}
+function drawMist(){
+  if (!MIST || mistBases.length===0) return;
+  for(const p of mistParticles){
+    if (p.t<0) continue;
+    const prog=p.t/p.life;
+    if (prog>0.85 && (p.t&1)) continue;        // flicker-fade the final ~15%
+    ctx.fillStyle=p.c;
+    ctx.fillRect(Math.round(p.x0+p.vx*p.t), PLAY_Y+Math.round(p.baseY-p.rise*prog), p.size, p.size);
+  }
+}
+function drawChurn(){ // 3px churn band on the water directly below each base
+  if (!MIST || mistBases.length===0) return;
+  const ph=(state.frame>>3)%4;
+  for(const b of mistBases){
+    if (b.ty+1>=ROWS || tileChar(curScr,b.tx,b.ty+1)!=='W') continue; // no water below
+    const x0=b.tx*TILE, y=(b.ty+1)*TILE+1;
+    for(let dx=0; dx<TILE; dx+=4){             // 2px dashes, colors march with phase
+      ctx.fillStyle=((((dx>>2)+ph)&1)===0)?MIST_WHITE:MIST_BLUE;
+      ctx.fillRect(x0+dx, PLAY_Y+y, 2, 3);
+    }
+  }
+}
+function drawRainbowWink(){ // blink-and-miss 3px diagonal, phase 3 every other cycle
+  if (!MIST || mistBases.length===0) return;
+  if (((state.frame>>3)%4)!==3 || ((state.frame>>5)&1)===0) return;
+  for(const b of mistBases){
+    const x=b.tx*TILE+16, y=(b.ty+1)*TILE-2;   // 8px beside the base center
+    ctx.fillStyle='#f83800'; ctx.fillRect(x,   PLAY_Y+y,   1, 1); // NES red  p16
+    ctx.fillStyle='#f8b800'; ctx.fillRect(x+1, PLAY_Y+y-1, 1, 1); // NES yellow p28
+    ctx.fillStyle='#0078f8'; ctx.fillRect(x+2, PLAY_Y+y-2, 1, 1); // NES blue  p11
+  }
+}
+
+// GRAPHICS_IMPROVEMENT_45: armos tremble on approach (overworld only).
+// Armos statues (map char 'A', solid furniture) never wake — no such mechanic
+// exists yet — which is exactly why they should look like they might. Engine-side
+// (armos positions are known from the map): when Link nears an armos, the TILE
+// AREA redraws with a 1px horizontal jitter over the cached background (the tile's
+// own draw fn is callable directly with a neighbor set of self). Layer: over the
+// background, under actors. Purely cosmetic — statues stay solid and inert.
+//   FUTURE HOOK: an `armosWake` mechanic (statue detaches and chases) would key
+//   off these same armosTiles + proximity; the tremble is its telegraph.
+// With ARMOS_TREMBLE=false rendering is pixel-identical to before.
+const ARMOS_TREMBLE=true;
+const ARMOS_NEAR=20, ARMOS_CONTACT=12, ARMOS_PATCH_CAP=6, ARMOS_DUST_LIFE=9;
+const ARMOS_DUST='#787878';   // NES grey — stone grit ground off the plinth
+const ARMOS_NB={N:'A',S:'A',E:'A',W:'A',NE:'A',NW:'A',SE:'A',SW:'A'}; // neighbor set of self
+let armosTiles=[];  // [{tx,ty}] 'A' tiles on the current screen
+let armosDust=[];   // {x,y0,t} 1px grit pixels falling 3px from a trembling base
+function scanArmosTiles(){
+  armosTiles=[]; armosDust=[];
+  if (!curScr) return;
+  for(let ty=0;ty<ROWS;ty++)for(let tx=0;tx<COLS;tx++)
+    if (tileChar(curScr,tx,ty)==='A') armosTiles.push({tx,ty});
+}
+function armosActive(){
+  return ARMOS_TREMBLE && state.mode==='play' && armosTiles.length>0;
+}
+function updateArmos(){
+  for(let i=armosDust.length-1;i>=0;i--) if(++armosDust[i].t>=ARMOS_DUST_LIFE) armosDust.splice(i,1);
+  if (!armosActive()) return;
+  const cx=player.x+8, cy=player.y+8;
+  for(const a of armosTiles){
+    const d=Math.hypot(a.tx*TILE+8-cx, a.ty*TILE+8-cy);
+    // contact range only: shed a grit pixel from the plinth every 16 frames
+    if (d<ARMOS_CONTACT && state.frame%16===0)
+      armosDust.push({x:a.tx*TILE+7+Math.floor(Math.random()*2), y0:(a.ty+1)*TILE-3, t:0});
+  }
+}
+function drawArmos(){
+  // Redrawn every frame straight from the cached background, so walking out of
+  // range simply stops drawing the patch — the clean cached tile is already
+  // there, no lingering artifact to clear.
+  if (!armosActive()) return;
+  const cx=player.x+8, cy=player.y+8, phase=(state.frame>>3)%4;
+  let patches=0;
+  for(const a of armosTiles){
+    if (patches>=ARMOS_PATCH_CAP) break; // cap patch redraws (armos gauntlet screen)
+    const d=Math.hypot(a.tx*TILE+8-cx, a.ty*TILE+8-cy);
+    if (d>=ARMOS_NEAR) continue;
+    const contact=d<ARMOS_CONTACT;
+    const period=contact?2:4;                       // closer = faster shiver
+    const jit=(((state.frame/period)|0)&1)?1:-1;    // ±1px, flips every 2/4 frames
+    const x=a.tx*TILE, y=PLAY_Y+a.ty*TILE;
+    tileDef('A').draw(ctx, x+jit, y, phase, ARMOS_NB); // the tile's own art, offset
+    if (contact){
+      // at contact the phase-3 eye glint locks ON solidly — the statue is
+      // watching (2 white eye pixels regardless of phase)
+      ctx.fillStyle='#f8f8f8';
+      ctx.fillRect(x+jit+7,  y+4, 1, 1);
+      ctx.fillRect(x+jit+11, y+4, 1, 1);
+    }
+    patches++;
+  }
+  ctx.fillStyle=ARMOS_DUST;
+  for(const d of armosDust)
+    ctx.fillRect(d.x, PLAY_Y+d.y0+Math.round(d.t*3/ARMOS_DUST_LIFE), 1, 1);
+}
+
 // ---------------- screen population ----------------
 function enterScreen(sc,sr){
   state.sc=sc; state.sr=sr;
   state.visited.add(sc+','+sr);
+  // GRAPHICS_IMPROVEMENT_50: queue a banner when the region changes to an unseen one
+  const rgn=regionAt(sc,sr);
+  if (rgn && rgn!==state.curRegion && !state.regionsSeen.has(rgn)) state.bannerQueue=rgn;
+  state.curRegion=rgn;
   curScr = screenAt(sc,sr);
-  enemies=[]; projectiles=[]; floorItems=[]; effects=[]; pendingDrops=[]; bombObjs=[];
+  enemies=[]; projectiles=[]; floorItems=[]; effects=[]; pendingDrops=[]; bombObjs=[]; leaves=[];
+  prints=[]; printTile=null; // GRAPHICS_IMPROVEMENT_32: footprints never survive a screen exit
+  scanWaterTiles(); // GRAPHICS_IMPROVEMENT_33: rebuild idle-blip pool (old ripples died with effects)
+  scanMouthTiles(); // GRAPHICS_IMPROVEMENT_41: precompute D/C mouths (shared with night embers)
+  if (MIST) scanBaseTiles(); // GRAPHICS_IMPROVEMENT_44: precompute waterfall 'F' bases + reseed mist
+  if (ARMOS_TREMBLE) scanArmosTiles(); // GRAPHICS_IMPROVEMENT_45: precompute 'A' armos tiles
   if (!curScr) return;
   for(const t of (curScr.enemies||[])) spawnEnemy(t);
 }
@@ -620,8 +1137,12 @@ function hurtPlayer(dmg, srcx){
   hitStop(4); shake(6,1);
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
-  if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
-  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dying'; state.deathT=0; Music.stop(); } // sfx.die() fires at spin start
+  if (!rectSolid(nx, player.y+2, 12, 12)){
+    // GRAPHICS_IMPROVEMENT_38: record the pre-yank position for the afterimage smear
+    player.smear = {fromX: player.x, fromY: player.y, frames: 6};
+    player.x = nx;
+  }
+  if (player.hp<=0){ player.hp=0; player.dead=true; player.smear=null; state.mode='dying'; state.deathT=0; Music.stop(); } // sfx.die() fires at spin start
 }
 // death sequence: world flash (0-20) -> spin (20-80) -> collapse (80-100) -> poof+fade (100-140) -> dead
 function updateDying(){
@@ -662,17 +1183,102 @@ function hurtEnemy(e, dmg){
 }
 function toast(m){ state.msg=m; state.msgTimer=140; }
 
+// ---------------- region name banners (GRAPHICS_IMPROVEMENT_50) ----------------
+// Screen-rect -> region name. Coords are (col=sc 0-15, row=sr 0-7). First match
+// wins, so overrides (SILENT GRAVES, THE DRY BASIN, THE GREAT LAKE) precede the
+// broad bands they carve into. The union covers all 128 screens (node-checked).
+const OW_REGIONS = [
+  { x0:2,  y0:0, x1:4,  y1:0, name:'SILENT GRAVES'      }, // override inside the peaks
+  { x0:12, y0:1, x1:15, y1:2, name:'THE DRY BASIN'      }, // basin reaches up the NE
+  { x0:11, y0:3, x1:15, y1:3, name:'THE DRY BASIN'      },
+  { x0:0,  y0:0, x1:15, y1:1, name:'THE NORTHERN PEAKS' }, // rows 0-1 remainder
+  { x0:0,  y0:2, x1:15, y1:2, name:'RIVERWOOD'          }, // row 2 remainder
+  { x0:0,  y0:3, x1:15, y1:3, name:'RIVERWOOD'          }, // row 3 remainder (fills the mid band)
+  { x0:0,  y0:4, x1:15, y1:4, name:'THE OPEN FIELD'     }, // row 4
+  { x0:9,  y0:5, x1:12, y1:6, name:'THE GREAT LAKE'     }, // override before woods/coast
+  { x0:0,  y0:5, x1:8,  y1:5, name:'THE LOST WOODS'     }, // row 5 west (extended to fill)
+  { x0:0,  y0:6, x1:3,  y1:6, name:'THE LOST WOODS'     }, // row 6 west
+  { x0:4,  y0:6, x1:8,  y1:6, name:'THE SOUTHERN COAST' }, // row 6 cols 4-8
+  { x0:13, y0:5, x1:15, y1:6, name:'THE SOUTHERN COAST' }, // SE edge (fills rows 5-6 cols 13-15)
+  { x0:0,  y0:7, x1:15, y1:7, name:'THE SOUTHERN COAST' }, // row 7
+];
+function regionAt(sc,sr){
+  for(const r of OW_REGIONS){
+    if (sc>=r.x0 && sc<=r.x1 && sr>=r.y0 && sr<=r.y1) return r.name;
+  }
+  return null;
+}
+// banner animation timeline (frames): slide-in 8, hold 90, then a 3-step
+// dismantle (backing gone -> text dim -> gone) of 8 frames each.
+const BAN_IN=8, BAN_HOLD=90, BAN_STEP=8, BANNER_END=BAN_IN+BAN_HOLD+BAN_STEP*3;
+function updateBanner(){
+  if (state.mode!=='play') return;            // suppressed in scroll/enter/dying/cave/caveout/walkin
+  if (state.bannerStartDelay>0){              // new-game arrival beat: announce start region ~30f in
+    if (--state.bannerStartDelay===0){
+      const r=regionAt(state.sc,state.sr);
+      if (r && !state.regionsSeen.has(r)) state.bannerQueue=r;
+    }
+  }
+  if (state.msgTimer>0) return;               // yield to a live toast: hold until it clears
+  if (!state.banner && state.bannerQueue){
+    state.banner={ name:state.bannerQueue, t:0 };
+    state.regionsSeen.add(state.bannerQueue);
+    state.bannerQueue=null;
+  }
+  if (state.banner && ++state.banner.t>=BANNER_END) state.banner=null;
+}
+function drawBanner(){
+  const b=state.banner;
+  if (!b || state.mode!=='play' || state.msgTimer>0) return;
+  const t=b.t;
+  const slide = t<BAN_IN ? Math.round((t/BAN_IN)*4)-4 : 0; // slide down 4px over 8 frames
+  const fade = t-(BAN_IN+BAN_HOLD);                        // >=0 once the dismantle starts
+  const showBacking = fade < 0;                           // step 1: backing removed
+  const color = fade < BAN_STEP*2 ? '#f8b800' : '#ac7c00';// step 2: text dims (NES golds)
+  const tw = b.name.length*6;                             // text advance width (matches the toast metric)
+  const y = HUD_H + 20 + slide;
+  if (showBacking){
+    ctx.fillStyle='#000000';
+    ctx.fillRect(Math.round(128-(tw+8)/2), y-2, tw+8, 11);
+  }
+  drawText(ctx, b.name, 128, y, color, 1, 'center');
+}
+
 // ---------------- update ----------------
 function startGame(){
   player.hp=6; player.maxhp=6; player.dead=false;
   player.x=7.5*TILE; player.y=7*TILE; player.dir='up';
   state.visited=new Set();
+  state.reveal={}; // GRAPHICS_IMPROVEMENT_43: reveal ping resets with the map
   state.mode='play';
+  // GRAPHICS_IMPROVEMENT_50: fresh session — no regions announced yet
+  state.regionsSeen=new Set(); state.curRegion=null; state.banner=null; state.bannerQueue=null;
   enterScreen(START_SC, START_SR);
+  // suppress the start region's immediate banner; replay it as a quiet arrival beat ~30f in
+  state.bannerQueue=null; state.bannerStartDelay=30;
   Music.start();
 }
 
+// GRAPHICS_IMPROVEMENT_29: blocked-push timer → 1px lean + periodic dust puff
+// at Link's leading edge. Reset on any successful move or input release.
+function updatePushDust(pushing){
+  if (pushing && state.mode==='play'){
+    player.pushT++;
+    if (player.pushT>20){
+      const [pdx,pdy]=DIRV[player.pushDir];
+      player.pushOX=pdx; player.pushOY=pdy; // lean 1px into the wall (visual only)
+      if (player.pushT%16===0){ // dust puff, alternating side of the centerline
+        player.pushSide=-(player.pushSide||1);
+        const s=player.pushSide, perpx=-pdy, perpy=pdx;
+        effects.push({type:'dust', x:player.x+8+pdx*8+perpx*s*3, y:player.y+8+pdy*8+perpy*s*3, t:12, t0:12});
+      }
+    } else { player.pushOX=0; player.pushOY=0; }
+  } else {
+    player.pushT=0; player.pushOX=0; player.pushOY=0;
+  }
+}
 function updatePlayer(){
+  if (player.beamFlash>0) player.beamFlash--; // GRAPHICS_IMPROVEMENT_39: charge-flash timer
   if (player.inv>0) player.inv--;
   // GRAPHICS_IMPROVEMENT_22: idle fidget timer — counts frames with no action;
   // movement/attack/damage reset it below (and in hurtPlayer)
@@ -680,6 +1286,8 @@ function updatePlayer(){
   if (player.atk>0){ player.atk--; }
   else if (held.attack() && !player._atkHeld){
     player.atk=14; player.idleT=0; player._swungHit=new Set(); sfx.sword();
+    // GRAPHICS_IMPROVEMENT_39: latch beam-ready at swing start so a mid-swing hit keeps the shimmer
+    player.beamSwing = (player.hp===player.maxhp);
     if (player.hp===player.maxhp){
       const [dx,dy]=DIRV[player.dir];
       projectiles.push({who:'link', type:'beam', x:player.x+6, y:player.y+6, vx:dx*3.2, vy:dy*3.2, w:4,h:4});
@@ -688,6 +1296,7 @@ function updatePlayer(){
   }
   player._atkHeld = held.attack();
 
+  let pushing=false;
   if (player.atk<=8){
     let dx=0,dy=0;
     if (held.up()) dy=-1; else if (held.down()) dy=1;
@@ -702,6 +1311,32 @@ function updatePlayer(){
       if (!rectSolid(nx+box.x, player.y+box.y, box.w, box.h)) player.x=nx;
       if (!rectSolid(player.x+box.x, ny+box.y, box.w, box.h)) player.y=ny;
       player.stepDist += Math.abs(player.x-ox)+Math.abs(player.y-oy); // only real motion animates the walk
+      // GRAPHICS_IMPROVEMENT_31: real motion across a tufted grass tile kicks
+      // up leaves every 10th such frame (foot tile: player.x+8, player.y+12)
+      if (RUSTLE && (player.x!==ox || player.y!==oy) && tuftAt(player.x+8, player.y+12)){
+        if (++rustleT%10===0) spawnLeaves(player.x+8, player.y+13);
+      }
+      // GRAPHICS_IMPROVEMENT_29: blocked toward a solid on the moving axis (a free
+      // screen-edge exit changes position, so it never counts) ⇒ push feedback.
+      const movedAxis = dx ? (player.x!==ox) : (player.y!==oy);
+      if (!movedAxis && player.atk<=0){ pushing=true; player.pushDir=player.dir; }
+    }
+  }
+  updatePushDust(pushing);
+  // GRAPHICS_IMPROVEMENT_32: footprint on sand — fires only when the foot
+  // point occupies a NEW tile (checked every play frame so knockback shoves
+  // count too), and only if that tile is sand. Stride offset alternates ±1px
+  // perpendicular to travel from the walk cycle's stepDist parity.
+  if (PRINTS){
+    const fx=player.x+8, fy=player.y+12;
+    const key=Math.floor(fx/TILE)+','+Math.floor(fy/TILE);
+    if (key!==printTile){
+      printTile=key;
+      if (sandAt(fx,fy)){
+        const s=(Math.floor(player.stepDist/8)%2)?1:-1;
+        const [dx,dy]=DIRV[player.dir];
+        addPrint(fx-1+(dy?s:0), fy-1+(dx?s:0), player.dir);
+      }
     }
   }
   // screen exits
@@ -770,6 +1405,7 @@ function updatePlayer(){
         player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart();
         // GRAPHICS_IMPROVEMENT_24: flash the heart cell that gained + absorb effect
         if (healed){ hudFx.heartFlashT=8; hudFx.heartIdx=Math.ceil(player.hp/2)-1; }
+        if (healed && player.hp===player.maxhp) player.beamFlash=12; // GRAPHICS_IMPROVEMENT_39: beam back online
         effects.push({type:'absorb', spr:'heart', x:it.x, y:it.y, t:12, t0:12});
       }
       else if (it.type==='bombs'){ player.bombs=Math.min(8, player.bombs+2); sfx.heart(); toast('BOMBS REPLENISHED'); }
@@ -798,12 +1434,31 @@ function startScroll(side){
     player.y=Math.max(0,Math.min(player.y,(ROWS-1)*TILE));
     return;
   }
-  scroll={side, t:0, fromSc:state.sc, fromSr:state.sr, toSc:nsc, toSr:nsr};
+  // GRAPHICS_IMPROVEMENT_37: capture Link's start edge + landing spot so he strides
+  // across the seam during the scroll (endX/endY mirror updateScroll's landing).
+  const endX = side==='W'?(COLS-1)*TILE-4 : side==='E'?2 : player.x;
+  const endY = side==='N'?(ROWS-1)*TILE-4 : side==='S'?2 : player.y;
+  scroll={side, t:0, fromSc:state.sc, fromSr:state.sr, toSc:nsc, toSr:nsr,
+          startX:player.x, startY:player.y, endX, endY, dir:player.dir, walk:0};
   state.mode='scroll';
+}
+// GRAPHICS_IMPROVEMENT_37: smoothstep eases the scroll (2 frames of ramp at each
+// end); positions still snap to whole pixels so the total travel stays exact.
+function scrollEase(t,D){ const u=Math.min(1,t/D); return 3*u*u-2*u*u*u; }
+// draw Link mid-scroll: lerp start edge -> landing spot on the eased curve, legs
+// animating off the visual walk counter (his gameplay stepDist never moves here).
+function drawScrollPlayer(s,p){
+  const sx=player.x, sy=player.y, sd=player.dir, ss=player.stepDist;
+  player.x=Math.round(s.startX+(s.endX-s.startX)*p);
+  player.y=Math.round(s.startY+(s.endY-s.startY)*p);
+  player.dir=s.dir; player.stepDist=s.walk;
+  drawPlayer();
+  player.x=sx; player.y=sy; player.dir=sd; player.stepDist=ss;
 }
 function updateScroll(){
   const s=scroll; s.t++;
   const D=32;
+  s.walk += 2; // GRAPHICS_IMPROVEMENT_37: visual-only walk counter (legs stride, gameplay stepDist frozen)
   if (s.t>=D){
     const side=s.side;
     enterScreen(s.toSc, s.toSr);
@@ -812,6 +1467,7 @@ function updateScroll(){
     if (side==='W') player.x=(COLS-1)*TILE-4;
     if (side==='E') player.x=2;
     scroll=null; state.mode='play';
+    settleT=2; // GRAPHICS_IMPROVEMENT_37: hold the arrived screen 2 frames before control resumes
   }
 }
 
@@ -847,25 +1503,41 @@ function updateEnemies(){
     const def=e.def;
     switch(def.behavior){
       case 'walker': {
-        const [dx,dy]=DIRV[e.dir];
-        const nx=e.x+dx*def.speed, ny=e.y+dy*def.speed;
-        if (rectSolid(nx,ny,14,14) || Math.random()<0.01) e.dir=randDir();
-        else { e.x=nx; e.y=ny; }
+        // GRAPHICS_IMPROVEMENT_40: a shooter planted in its wind-up stops moving —
+        // it plants to shoot, which is what makes the telegraphed shot dodgeable.
+        if (!(e.tele>0)){
+          const [dx,dy]=DIRV[e.dir];
+          const nx=e.x+dx*def.speed, ny=e.y+dy*def.speed;
+          if (rectSolid(nx,ny,14,14) || Math.random()<0.01) e.dir=randDir();
+          else {
+            e.x=nx; e.y=ny;
+            // GRAPHICS_IMPROVEMENT_31: walkers rustle tufted grass at half
+            // Link's rate — every 20th frame of movement over a tufted tile
+            if (RUSTLE && tuftAt(e.x+7, e.y+12) && (e.rustleT=(e.rustleT||0)+1)%20===0)
+              spawnLeaves(e.x+7, e.y+13);
+          }
+        }
         if (def.shoot){
-          e.cool--;
-          if (e.cool<=0){
-            // face the player when roughly aligned, then fire down the axis
-            if (Math.abs(e.y-py)<12){ e.dir = px>e.x?'right':'left'; shootAt(e, def.shoot); e.cool=def.cool[0]+Math.random()*(def.cool[1]-def.cool[0]); }
-            else if (Math.abs(e.x-px)<12){ e.dir = py>e.y?'down':'up'; shootAt(e, def.shoot); e.cool=def.cool[0]+Math.random()*(def.cool[1]-def.cool[0]); }
+          if (e.tele>0){
+            // GRAPHICS_IMPROVEMENT_40: 16-frame wind-up — the shot fires at window end.
+            if (--e.tele<=0){ shootAt(e, def.shoot); e.cool=def.cool[0]+Math.random()*(def.cool[1]-def.cool[0])-16; }
+          } else if (--e.cool<=0){
+            // aligned with the player: lock facing and begin the wind-up (fires 16 frames later)
+            if (Math.abs(e.y-py)<12){ e.dir = px>e.x?'right':'left'; e.tele=16; }
+            else if (Math.abs(e.x-px)<12){ e.dir = py>e.y?'down':'up'; e.tele=16; }
           }
         }
         break;
       }
       case 'hopper': {
         if (e.phase!=='jump'){
+          if (e.land>0) e.land--; // GRAPHICS_IMPROVEMENT_47: land squash countdown
           e.rest--;
           if (e.rest<=0){
             e.phase='jump'; e.y0=e.y;
+            // GRAPHICS_IMPROVEMENT_38: subtle leap smear — 1 ghost pinned at the
+            // launch origin for the first 4 frames of the hop, softening the pop-off.
+            e.leapGX=e.x; e.leapGY=e.y; e.leapT=4;
             e.vx = (Math.random()<0.5?-1:1)*(0.7+Math.random()*0.9);
             if (px<e.x) e.vx=-Math.abs(e.vx); else e.vx=Math.abs(e.vx);
             if (Math.random()<0.35) e.vx*=-1;
@@ -875,7 +1547,7 @@ function updateEnemies(){
           e.vy += 0.13;
           e.x += e.vx; e.y += e.vy;
           if (e.x<4) {e.x=4; e.vx=Math.abs(e.vx);} if (e.x>COLS*TILE-18){e.x=COLS*TILE-18; e.vx=-Math.abs(e.vx);}
-          if (e.vy>0 && e.y>=e.y0){ e.y=e.y0; e.phase='rest'; e.rest=40+Math.random()*80; }
+          if (e.vy>0 && e.y>=e.y0){ e.y=e.y0; e.phase='rest'; e.rest=40+Math.random()*80; e.land=2; } // GI_47: 2-frame land squash
           if (e.y0<8) e.y0=8;
         }
         break;
@@ -900,6 +1572,13 @@ function updateEnemies(){
             tx=Math.max(1,Math.min(COLS-2,tx)); ty=Math.max(1,Math.min(ROWS-2,ty));
             if (tileDef(tileChar(curScr,tx,ty)).solid) [tx,ty]=randomWalkableTile((x,y)=>!tileDef(tileChar(curScr,x,y)).solid);
             e.x=tx*TILE; e.y=ty*TILE; e.phase='rise'; e.t=30;
+            // GRAPHICS_IMPROVEMENT_32: rising through sand scatters a 4-print
+            // circle around the emergence point — sand tiles only.
+            if (PRINTS && tileChar(curScr,tx,ty)==='s'){
+              const cx=e.x+8, cy=e.y+8;
+              addPrint(cx, cy-6, 'up');   addPrint(cx, cy+5, 'down');
+              addPrint(cx-5, cy, 'left'); addPrint(cx+6, cy, 'right');
+            }
           }
         } else if (e.phase==='rise'){
           if (--e.t<=0){ e.phase='up'; e.t=240; }
@@ -917,10 +1596,19 @@ function updateEnemies(){
           if (--e.t<=0){
             const [tx,ty]=randomWalkableTile((x,y)=>isWater(x,y));
             e.x=tx*TILE; e.y=ty*TILE; e.phase='up'; e.t=110; e._shot=false;
+            // GRAPHICS_IMPROVEMENT_33: emergence ring + concentric second 8 frames later
+            addRipple(e.x+8, e.y+8);
+            addRipple(e.x+8, e.y+8, {delay:8});
           }
         } else {
-          if (e.t===55 && !e._shot){ e._shot=true; shootAt(e,'fireball'); }
-          if (--e.t<=0){ e.phase='under'; e.t=90+Math.random()*140; }
+          // GRAPHICS_IMPROVEMENT_40: mouth-flash wind-up over the 16 frames before the shot
+          if (e.t===71) e.tele=16;
+          if (e.tele>0) e.tele--;
+          if (e.t===55 && !e._shot){ e._shot=true; shootAt(e,'fireball'); e.tele=0; }
+          if (--e.t<=0){
+            e.phase='under'; e.t=90+Math.random()*140;
+            addRipple(e.x+8, e.y+8); // GRAPHICS_IMPROVEMENT_33: submerge ring
+          }
         }
         break;
       }
@@ -933,16 +1621,37 @@ function updateEnemies(){
   }
 }
 
+// GRAPHICS_IMPROVEMENT_48: projectile impact sparks — a type-keyed effect spawned at
+// the death point. Capped at 6 live impacts; all clear on screen exit (effects=[]).
+const IMPACT_TYPES=['shatter','spearstick','embersplash'];
+function addImpact(f){
+  let n=0; for(const e of effects) if (IMPACT_TYPES.includes(e.type)) n++;
+  if (n>=6) return;
+  effects.push(f);
+}
+function spawnImpact(p, onPlayer, onTerrain){
+  const cx=p.x+p.w/2, cy=p.y+p.h/2;
+  if (p.type==='rock'){
+    addImpact({type:'shatter', x:cx, y:cy, t:8, n:3});     // 3-fragment brown shatter
+  } else if (p.type==='fireball'){
+    addImpact({type:'embersplash', x:cx, y:cy, t:6});        // inward-collapsing ember splash
+  } else if (p.type==='spear'){
+    if (onTerrain) addImpact({type:'spearstick', x:cx, y:cy, dir:p.dir||'left', t:24, tilt:(Math.random()<0.5?0.26:-0.26)});
+    else addImpact({type:'shatter', x:cx, y:cy, t:8, n:2}); // hit Link / edge: 2-fragment shatter
+  }
+}
 function updateProjectiles(){
   const pbox={x:player.x+2,y:player.y+3,w:12,h:12};
   for(const p of [...projectiles]){
     p.x+=p.vx; p.y+=p.vy; p.t=(p.t||0)+1;
     // GRAPHICS_IMPROVEMENT_23: ring buffer of last 3 positions for motion trails
     (p.trail||(p.trail=[])).push({x:p.x,y:p.y}); if (p.trail.length>3) p.trail.shift();
-    let dead=false;
+    let dead=false, onPlayer=false, onTerrain=false;
     if (p.x<-8||p.x>COLS*TILE+8||p.y<-8||p.y>ROWS*TILE+8) dead=true;
     if (p.who==='enemy'){
-      if (overlap(pbox,{x:p.x,y:p.y,w:p.w,h:p.h})){ hurtPlayer(1,p.x); dead=true; }
+      if (overlap(pbox,{x:p.x,y:p.y,w:p.w,h:p.h})){ hurtPlayer(1,p.x); dead=true; onPlayer=true; }
+      // GRAPHICS_IMPROVEMENT_48: enemy shots die against solid terrain (spear sticks; rock/fireball splinter)
+      else if (rectSolid(p.x,p.y,p.w,p.h)){ dead=true; onTerrain=true; }
     } else {
       if (p.type==='beam' && rectSolid(p.x,p.y,p.w,p.h)){ // wall impact: split into two chevrons
         dead=true;
@@ -955,7 +1664,16 @@ function updateProjectiles(){
         }
       }
     }
-    if (dead) projectiles.splice(projectiles.indexOf(p),1);
+    if (dead){
+      // GRAPHICS_IMPROVEMENT_48: type-keyed impact spark at the death point
+      if (p.who==='enemy') spawnImpact(p, onPlayer, onTerrain);
+      // GRAPHICS_IMPROVEMENT_33: flight ended over open water — splashdown
+      // ring at the death point (a beam stopped by the far shore dies over
+      // solid ground, so it is excluded by the tile test itself)
+      const cx=p.x+p.w/2, cy=p.y+p.h/2;
+      if (isWater(Math.floor(cx/TILE), Math.floor(cy/TILE))) addRipple(cx, cy);
+      projectiles.splice(projectiles.indexOf(p),1);
+    }
   }
   for(const f of [...effects]){ f.t--; if(f.t<=0) effects.splice(effects.indexOf(f),1); }
   for(const d of [...pendingDrops]){ // hearts materialize at burst frame 8
@@ -1001,6 +1719,26 @@ function screenBG(sc,sr,phase){
 }
 
 function drawSpriteAt(img, x, y){ const o=img.outlined||0; ctx.drawImage(img, Math.round(x)-o, Math.round(y+PLAY_Y)-o); }
+// GRAPHICS_IMPROVEMENT_47: squash-and-stretch — draw scaled by (sx,sy) anchored
+// at the sprite's bottom-center (feet). dest dims round to whole pixels; at
+// sx=sy=1 pixel-identical to drawSpriteAt. Collision boxes (e.w/e.h) untouched.
+function drawSpriteScaled(img, x, y, sx, sy){
+  const o=img.outlined||0, cw=img.width, ch=img.height;
+  const dw=Math.max(1,Math.round(cw*sx)), dh=Math.max(1,Math.round(ch*sy));
+  const bx=Math.round(x)-o, by=Math.round(y+PLAY_Y)-o;
+  ctx.drawImage(img, Math.round(bx+cw/2-dw/2), Math.round(by+ch-dh), dw, dh);
+}
+// GRAPHICS_IMPROVEMENT_29: wall-push dust puff — two 2px grey pixels rising 1px
+// every 4 frames, flickering off over the last 4 of its 12-frame life.
+function drawDust(f){
+  const age=f.t0-f.t;
+  if (age>=8 && (age&1)) return; // fade via flicker
+  const rise=Math.floor(age/4);
+  ctx.fillStyle='#787878';
+  const x=Math.round(f.x), y=Math.round(f.y+PLAY_Y)-rise;
+  ctx.fillRect(x, y, 2, 2);
+  ctx.fillRect(x, y-3, 2, 2);
+}
 // GRAPHICS_IMPROVEMENT_13: elliptical drop shadow under airborne entities (draw before the sprite)
 function drawShadow(cx, groundY, w){
   w=Math.round(w);
@@ -1009,12 +1747,89 @@ function drawShadow(cx, groundY, w){
   ctx.fillRect(x, y, w, 1);
   if (w>12) ctx.fillRect(x+2, y+1, w-4, 1);
 }
+// GRAPHICS_IMPROVEMENT_30: water reflections — Link + up to 3 nearest enemies
+// standing within 1 tile above open water (W, never B) cast a vertically
+// flipped ghost of their live sprite below their feet line, clipped to the
+// water tiles in the two rows below, drawn at 25% alpha (spec-sanctioned) with
+// a ±1px x shimmer on the background phase and a skipped frame every 7th —
+// broken-water flicker. Surfaced Zoras (IN the water) reflect too, 2px below
+// their ripple base. Skipped entirely during scroll transitions (cost cap).
+// With REFLECT=false rendering is pixel-identical to before.
+const REFLECT=true;
+const vflipCache=new WeakMap(); // sprite canvas -> cached vertical-flip variant
+function vflipSprite(img){
+  let v=vflipCache.get(img);
+  if (!v){
+    v=document.createElement('canvas'); v.width=img.width; v.height=img.height;
+    const g=v.getContext('2d');
+    g.translate(0, img.height); g.scale(1,-1);
+    g.drawImage(img, 0, 0);
+    v.outlined=img.outlined||0; // outline border is symmetric, so -o,-o still aligns
+    vflipCache.set(img, v);
+  }
+  return v;
+}
+// Draw one actor's reflection. img: the actor's current cached sprite canvas
+// (possibly outlined); ax,ay: its draw position in playfield px; gap: extra px
+// between the feet line and the reflection top (2 for a surfaced Zora's ripple).
+function reflectActor(img, ax, ay, gap){
+  const o=img.outlined||0;
+  const w=img.width-2*o, h=img.height-2*o;   // visible art box
+  const feetY=ay+h;                          // feet line (playfield px)
+  const feetTy=Math.floor((feetY-1)/TILE);   // tile row containing the feet
+  // qualify: a W tile within 1 tile below the feet row, in the actor's columns
+  const tx0=Math.max(0, Math.floor(ax/TILE)), tx1=Math.min(COLS-1, Math.floor((ax+w-1)/TILE));
+  // clip region: union of water tiles in the two rows below the feet row —
+  // coarse tile rects keep the reflection off land at shore corners
+  const rects=[];
+  for(const ty of [feetTy+1, feetTy+2]){
+    if (ty<0||ty>=ROWS) continue;
+    for(let tx=tx0;tx<=tx1;tx++) if (tileChar(curScr,tx,ty)==='W') rects.push([tx,ty]);
+  }
+  if (!rects.length) return;                              // no water below — no reflection
+  if (!rects.some(([,ty])=>ty===feetTy+1)) return;        // water starts >1 tile away
+  const shim=((state.frame>>3)%2)?1:-1;                   // ±1px x shimmer on the bg phase
+  ctx.save();
+  ctx.beginPath();
+  for(const [tx,ty] of rects) ctx.rect(tx*TILE, PLAY_Y+ty*TILE, TILE, TILE);
+  ctx.clip();
+  ctx.globalAlpha=0.25;
+  ctx.drawImage(vflipSprite(img), Math.round(ax+shim)-o, Math.round(feetY+gap+PLAY_Y)-o);
+  ctx.restore(); // restores clip + globalAlpha
+}
+function drawReflections(){
+  if (state.frame%7===0) return; // skip every 7th frame — broken-water flicker
+  // Link
+  const pose=linkPose();
+  reflectActor(sprite(pose.name, pose.flip), player.x, player.y, 0);
+  // up to 3 nearest qualifying enemies: never hidden burrowers/under Zoras
+  // (not visible) or materializing spawns (not solid yet)
+  const qual=[];
+  for(const e of enemies){
+    if (isSpawning(e)) continue;
+    const b=e.def.behavior;
+    if ((b==='burrower'||b==='water') && e.phase!=='up') continue;
+    qual.push(e);
+  }
+  qual.sort((a,b)=>Math.hypot(a.x-player.x,a.y-player.y)-Math.hypot(b.x-player.x,b.y-player.y));
+  const fi=(state.frame>>3)%2;
+  for(const e of qual.slice(0,3)){
+    const flip = e.dir==='left' || (e.def.behavior==='flyer' && (state.frame>>4)%2===0);
+    // surfaced Zora sits IN the water: reflect 2px below its ripple base
+    reflectActor(enemySprite(e.type, fi, flip), e.x, e.y, e.def.behavior==='water'?2:0);
+  }
+}
 function drawSword(){
   if (player.atk<=0) return;
   // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
   const ext = player.atk>=11 ? 4 : player.atk>=7 ? 10 : player.atk>=3 ? 13 : 8;
   const px=player.x, py=player.y+PLAY_Y;
-  const blade='#bcbcbc', edge='#f8f8f8', hilt='#881400';
+  // GRAPHICS_IMPROVEMENT_39: beam-ready swings color-cycle the blade steel<->pale-cyan every 2 frames.
+  // Steel is nespal p10 #bcbcbc (nearest to spec c0c0d8); pale-cyan is nespal p31 #a4e4fc
+  // (nearest to spec c0e8ff). beamSwing latches at swing start so a mid-swing hit keeps the shimmer.
+  const shimmer = player.beamSwing;
+  const blade = (shimmer && (state.frame&2)) ? '#a4e4fc' : '#bcbcbc';
+  const edge='#f8f8f8', hilt='#881400';
   if (player.atk>=12){ // two-frame 45-degree windup arc from the hand before the blade snaps cardinal
     const a={up:[12,-2,2,-2],down:[8,13,2,2],left:[0,5,-2,-2],right:[14,5,2,-2]}[player.dir];
     ctx.fillStyle=blade;
@@ -1026,20 +1841,84 @@ function drawSword(){
     case 'up':
       ctx.fillStyle=blade; ctx.fillRect(px+9, py-ext+2, 3, ext-2); ctx.fillRect(px+10, py-ext, 1, 2);
       ctx.fillStyle=edge;  ctx.fillRect(px+9, py-ext+2, 1, ext-2);
+      if (shimmer){ ctx.fillRect(px+10, py-ext, 1, 1); } // extra white tip pixel
       ctx.fillStyle=hilt;  ctx.fillRect(px+7, py-2, 7, 3); break;
     case 'down':
       ctx.fillStyle=blade; ctx.fillRect(px+6, py+14, 3, ext-2); ctx.fillRect(px+7, py+12+ext, 1, 2);
       ctx.fillStyle=edge;  ctx.fillRect(px+6, py+14, 1, ext-2);
+      if (shimmer){ ctx.fillRect(px+7, py+13+ext, 1, 1); }
       ctx.fillStyle=hilt;  ctx.fillRect(px+4, py+13, 7, 3); break;
     case 'left':
       ctx.fillStyle=blade; ctx.fillRect(px-ext+2, py+7, ext-2, 3); ctx.fillRect(px-ext, py+8, 2, 1);
       ctx.fillStyle=edge;  ctx.fillRect(px-ext+2, py+7, ext-2, 1);
+      if (shimmer){ ctx.fillRect(px-ext, py+8, 1, 1); }
       ctx.fillStyle=hilt;  ctx.fillRect(px-2, py+5, 3, 7); break;
     case 'right':
       ctx.fillStyle=blade; ctx.fillRect(px+15, py+7, ext-2, 3); ctx.fillRect(px+13+ext, py+8, 2, 1);
       ctx.fillStyle=edge;  ctx.fillRect(px+15, py+7, ext-2, 1);
+      if (shimmer){ ctx.fillRect(px+14+ext, py+8, 1, 1); }
       ctx.fillStyle=hilt;  ctx.fillRect(px+14, py+5, 3, 7); break;
   }
+}
+// GRAPHICS_IMPROVEMENT_39: idle glint + charge flash. Glint = 2 white pixels at the sword-hand
+// (per-facing, reusing the Improvement-2 blade-origin/hilt offsets) for 4 of every 48 frames while
+// beam-ready and not swinging. Charge flash (12f) fires the glint immediately + 3 rising white sparks.
+function swordHandPos(){
+  const px=player.x, py=player.y+PLAY_Y;
+  switch(player.dir){
+    case 'up':    return [px+9,  py+1];
+    case 'down':  return [px+6,  py+13];
+    case 'left':  return [px+1,  py+8];
+    default:      return [px+13, py+8]; // right
+  }
+}
+function drawSwordShimmer(){
+  if (state.mode!=='play') return;
+  const [hx,hy]=swordHandPos();
+  if (player.beamFlash>0){ // charge flash: immediate glint + 3 rising sparks
+    ctx.fillStyle='#fcfcfc';
+    ctx.fillRect(hx, hy, 2, 1);
+    const f=12-player.beamFlash; // 0..11
+    for(let i=0;i<3;i++){
+      if ((f+i)&1) continue; // sparkle flicker
+      ctx.fillRect(hx+(i-1)*3, hy-2-f-i*2, 1, 1);
+    }
+    return;
+  }
+  if (player.hp===player.maxhp && player.atk<=0 && (state.frame%48)<4){
+    ctx.fillStyle='#fcfcfc';
+    ctx.fillRect(hx, hy, 2, 1);
+  }
+}
+// Link's current sprite name + flip (normal play/walkin pose — dying has its own
+// poses in drawPlayer). Shared by drawPlayer and the water reflection
+// (GRAPHICS_IMPROVEMENT_30) so the reflection always mirrors the live frame.
+function linkPose(){
+  let name='link_down', flip=false;
+  if (player.dir==='up') name='link_up';
+  else if (player.dir==='left'){ name='link_side'; flip=true; }
+  else if (player.dir==='right') name='link_side';
+  // attack pose overrides the walk frame for the whole swing; reverts the frame atk hits 0
+  if (player.atk>0) name='link_atk_'+name.slice(5);
+  else {
+    // distance-driven walk cycle: second frame every 8px walked; freezes when idle or pushed against a wall
+    let frame2 = Math.floor(player.stepDist/8)%2===1;
+    // GRAPHICS_IMPROVEMENT_22: idle fidget — every 300 idle frames; every third one
+    // (900, 1800, ...) is a boot tap, the others a double-blink (facing down only).
+    // All frames are standing-compatible so any input cancels with no snap.
+    let blink=false;
+    if (state.mode==='play' && player.idleT>=300){
+      const p=player.idleT%300;
+      if (Math.floor(player.idleT/300)%3===0){ // boot tap: toggle walk frame every 10f for 60f (stepDist untouched)
+        if (p<60 && Math.floor(p/10)%2===1) frame2=!frame2;
+      } else if (player.dir==='down' && !frame2 && p<24 && (p<8||p>=16)){
+        blink=true; // double-blink: 8 closed / 8 open / 8 closed
+      }
+    }
+    if (blink) name='link_blink';
+    else if (frame2) name+='2';
+  }
+  return {name, flip};
 }
 function drawPlayer(){
   if (state.mode==='dying'){ // death sequence poses (ignores atk/walk frames)
@@ -1065,32 +1944,26 @@ function drawPlayer(){
     if (player.inv>56) palSwap='hurtW'; // brief full-white flash on impact
     else palSwap=[null,'hurtR','hurtW','hurtO'][(state.frame>>1)%4];
   }
-  let name='link_down', flip=false;
-  if (player.dir==='up') name='link_up';
-  else if (player.dir==='left'){ name='link_side'; flip=true; }
-  else if (player.dir==='right') name='link_side';
-  // attack pose overrides the walk frame for the whole swing; reverts the frame atk hits 0
-  if (player.atk>0) name='link_atk_'+name.slice(5);
-  else {
-    // distance-driven walk cycle: second frame every 8px walked; freezes when idle or pushed against a wall
-    let frame2 = Math.floor(player.stepDist/8)%2===1;
-    // GRAPHICS_IMPROVEMENT_22: idle fidget — every 300 idle frames; every third one
-    // (900, 1800, ...) is a boot tap, the others a double-blink (facing down only).
-    // All frames are standing-compatible so any input cancels with no snap.
-    let blink=false;
-    if (state.mode==='play' && player.idleT>=300){
-      const p=player.idleT%300;
-      if (Math.floor(player.idleT/300)%3===0){ // boot tap: toggle walk frame every 10f for 60f (stepDist untouched)
-        if (p<60 && Math.floor(p/10)%2===1) frame2=!frame2;
-      } else if (player.dir==='down' && !frame2 && p<24 && (p<8||p>=16)){
-        blink=true; // double-blink: 8 closed / 8 open / 8 closed
+  const {name, flip} = linkPose();
+  // GRAPHICS_IMPROVEMENT_29: lean 1px into a sustained push (visual only)
+  let lx=0, ly=0;
+  if (state.mode==='play' && player.pushT>20){ lx=player.pushOX; ly=player.pushOY; }
+  // GRAPHICS_IMPROVEMENT_38: knockback afterimage smear — 2 red ghosts of the
+  // current pose at 1/3 and 2/3 along the from->to yank, under the real sprite,
+  // shimmering (drawn only every other frame). Play only; never over the HUD
+  // (rendered inside the playfield before drawHUD). Ghosts never hit-detect.
+  if (state.mode==='play' && player.smear && player.smear.frames>0){
+    if ((player.smear.frames&1)===0){
+      const s=player.smear;
+      for (const t of [1/3, 2/3]){
+        drawSpriteAt(sprite(name, flip, 'hurtR'), s.fromX+(player.x-s.fromX)*t+lx, s.fromY+(player.y-s.fromY)*t+ly);
       }
     }
-    if (blink) name='link_blink';
-    else if (frame2) name+='2';
+    player.smear.frames--;
   }
-  drawSpriteAt(sprite(name, flip, palSwap), player.x, player.y);
+  drawSpriteAt(sprite(name, flip, palSwap), player.x+lx, player.y+ly);
   drawSword();
+  drawSwordShimmer(); // GRAPHICS_IMPROVEMENT_39: idle glint + charge flash
 }
 function drawEnemy(e){
   // GRAPHICS_IMPROVEMENT_21: 3-phase materialization — shimmer column (0-8),
@@ -1125,13 +1998,50 @@ function drawEnemy(e){
   }
   // GRAPHICS_IMPROVEMENT_13: drop shadows — hopper shadow stays on the ground line while the body arcs;
   // flyer shadow only while airborne (rest<=0), so a resting (vulnerable) Peahat reads grounded
+  let sqx=1, sqy=1; // GRAPHICS_IMPROVEMENT_47: hopper squash/stretch (captured before leapT decrements)
   if (def.behavior==='hopper'){
-    if (e.phase==='jump'){ const h=Math.max(0, e.y0-e.y); drawShadow(e.x+8, e.y0+14, 12-2.4*Math.min(1, h/22)); }
-    else drawShadow(e.x+8, e.y+14, 12);
+    if (e.phase==='jump'){ const h=Math.max(0, e.y0-e.y); drawShadow(e.x+8, e.y0+14, 12-2.4*Math.min(1, h/22));
+      if (e.leapT>0) sqy=1.1;                       // first 4 leap frames: stretch tall
+    } else { drawShadow(e.x+8, e.y+14, 12);
+      if (e.land>0){ sqx=1.2; sqy=0.8; }            // 2-frame landing squash
+      else if (e.rest>0 && e.rest<=8) sqy=0.9;      // last 8 rest frames: crouch-telegraph
+    }
   } else if (def.behavior==='flyer' && e.rest<=0){
     drawShadow(e.x+8, e.y+16, 10);
   }
-  drawSpriteAt(enemySprite(e.type, fi, flip, hs), e.x, e.y);
+  // GRAPHICS_IMPROVEMENT_38: tektite leap ghost — one faint origin afterimage
+  // (hurt-red swap) for the first 4 frames of a hop, under the real sprite.
+  // Intentionally subtle: softens the otherwise glitchy launch pop. Play only.
+  if (def.behavior==='hopper' && e.phase==='jump' && e.leapT>0 && state.mode==='play'){
+    drawSpriteAt(enemySprite(e.type, fi, flip, 'hurtR'), e.leapGX, e.leapGY);
+    e.leapT--;
+  }
+  // GRAPHICS_IMPROVEMENT_40: attack telegraphs — a distinct wind-up per shooter
+  // during its 16-frame window, so a projectile is never a surprise.
+  if (e.tele>0){
+    if (e.type==='octorok'){ // inflate: sprite puffs 14->17px wide (1px / 4 frames), snapping back on fire
+      const img=enemySprite(e.type, fi, flip, hs);
+      const w=14+Math.floor((16-e.tele)/4), h=Math.round(img.height*w/16);
+      ctx.drawImage(img, Math.round(e.x+8-w/2), Math.round(e.y+PLAY_Y+img.height-h), w, h);
+      return;
+    }
+    if (e.type==='moblin'){ // raise spear: the spear projectile sprite, held static at his hand, angled by facing
+      drawSpriteAt(enemySprite(e.type, fi, flip, hs), e.x, e.y);
+      const bx=Math.round(e.x), by=Math.round(e.y+PLAY_Y);
+      if (e.dir==='left')       ctx.drawImage(sprite('spear_h', true), bx-9, by+5);
+      else if (e.dir==='right') ctx.drawImage(sprite('spear_h'),       bx+9, by+5);
+      else if (e.dir==='up')    ctx.drawImage(sprite('spear_v'),       bx+7, by-6);
+      else { ctx.save(); ctx.translate(bx+8, by+9); ctx.scale(1,-1); ctx.drawImage(sprite('spear_v'), -1, 0); ctx.restore(); }
+      return;
+    }
+    if (e.type==='zora'){ // mouth flash: 2 white pixels blink at the head on alternate frames
+      drawSpriteAt(enemySprite(e.type, fi, flip, hs), e.x, e.y);
+      if (e.tele&1){ ctx.fillStyle='#fcfcfc'; ctx.fillRect(Math.round(e.x+6),Math.round(e.y+PLAY_Y+6),1,1); ctx.fillRect(Math.round(e.x+9),Math.round(e.y+PLAY_Y+6),1,1); }
+      return;
+    }
+  }
+  if (sqx!==1 || sqy!==1) drawSpriteScaled(enemySprite(e.type, fi, flip, hs), e.x, e.y, sqx, sqy);
+  else drawSpriteAt(enemySprite(e.type, fi, flip, hs), e.x, e.y);
 }
 // GRAPHICS_IMPROVEMENT_11: starburst pop — cross-burst (frames 0-8) then drifting corner sparks (8-20)
 function drawDeathBurst(f){
@@ -1161,6 +2071,31 @@ function drawBeamSplit(f){ // beam wall impact: two 3px chevrons fly perpendicul
     ctx.fillRect(cx-px*sgn+f.ux, cy-py*sgn+f.uy, 1, 1);
     ctx.fillRect(cx-px*sgn-f.ux, cy-py*sgn-f.uy, 1, 1);
   }
+}
+// GRAPHICS_IMPROVEMENT_48: impact-spark renderers
+function drawShatter(f){ // rock/spear splinters — brown 1px frags, gravity on the falling one
+  const a=8-f.t; // frames elapsed 0..7
+  const fx=f.x, fy=PLAY_Y+f.y;
+  ctx.fillStyle='#881400';
+  ctx.fillRect(Math.round(fx-a*1.3), Math.round(fy-a*1.1), 1, 1); // up-left
+  ctx.fillRect(Math.round(fx+a*1.3), Math.round(fy-a*1.1), 1, 1); // up-right
+  if (f.n===3) ctx.fillRect(Math.round(fx), Math.round(fy+a*0.6+a*a*0.14), 1, 1); // down + gravity
+}
+function drawEmberSplash(f){ // fireball dies inward — 4 embers in an X collapsing to center
+  const r=f.t*1.3; // t 6->1: radius shrinks toward the center each frame
+  ctx.fillStyle=(f.t&1)?'#f83800':'#e45c10';
+  const cx=f.x, cy=PLAY_Y+f.y;
+  for(const [dx,dy] of [[1,1],[-1,1],[1,-1],[-1,-1]])
+    ctx.fillRect(Math.round(cx+dx*r*0.707), Math.round(cy+dy*r*0.707), 1, 1);
+}
+function drawStuckSpear(f){ // spear lodged in terrain — held tilted, then blinks out over 4 frames
+  if (f.t<=4 && (f.t&1)) return; // blink on the final 4 frames
+  ctx.save();
+  ctx.translate(Math.round(f.x), Math.round(PLAY_Y+f.y));
+  ctx.rotate(f.tilt||0.26);
+  if (f.dir==='up'||f.dir==='down') ctx.drawImage(sprite('spear_v'), -1, -6);
+  else ctx.drawImage(sprite('spear_h', f.dir==='left'), -6, -1);
+  ctx.restore();
 }
 function drawProjectile(p){
   const y=p.y+PLAY_Y;
@@ -1326,13 +2261,25 @@ function drawHUD(){
   // minimap (left) — grey backing + raised-panel bezel
   ctx.fillStyle='#000000'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, WORLD_W*MCW+4, WORLD_H*MCH+4);
   bezel(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, WORLD_W*MCW+4, WORLD_H*MCH+4);
+  if (!state.reveal) state.reveal={};
   for(let r=0;r<WORLD_H;r++)for(let c=0;c<WORLD_W;c++){
     const scr=screenAt(c,r); if (!scr) continue;
-    const visited = state.visited.has(c+','+r);
-    ctx.fillStyle = visited ? '#6888fc' : '#4428bc';
+    const k=c+','+r;
+    const visited = state.visited.has(k);
+    // GRAPHICS_IMPROVEMENT_43: new-cell reveal ping — 8f white, 8f bright blue, then settle.
+    // (bright blue p31 #a4e4fc: spec's 5c8cff snaps to #6888fc, which is the settled color.)
+    let color = visited ? '#6888fc' : '#4428bc';
+    if (visited){
+      if (!(k in state.reveal)) state.reveal[k]=state.frame;
+      const age = state.frame - state.reveal[k];
+      color = age<8 ? '#f8f8f8' : age<16 ? '#a4e4fc' : '#6888fc';
+    }
+    ctx.fillStyle = color;
     ctx.fillRect(MAP_ORIGIN.x+c*MCW, MAP_ORIGIN.y+r*MCH, MCW-1, MCH-1);
     if (scr.dungeon && visited){ // gold pip: a found dungeon mouth
-      ctx.fillStyle='#f8b800';
+      // GRAPHICS_IMPROVEMENT_43: pulse gold/white (32f) until this dungeon has been entered.
+      let entered=false; try{ entered = localStorage.getItem('zeldaEnteredDungeon:'+scr.dungeon)==='1'; }catch(e){}
+      ctx.fillStyle = (!entered && (state.frame>>4)%2===0) ? '#fcfcfc' : '#f8b800';
       ctx.fillRect(MAP_ORIGIN.x+c*MCW+1, MAP_ORIGIN.y+r*MCH+1, 1, 1);
     }
   }
@@ -1409,6 +2356,54 @@ function drawTitle(){
   if(state.titleFade>0){ state.titleFade--; // 30-frame black->scene ramp
     ctx.fillStyle='rgba(0,0,0,'+(state.titleFade/30)+')'; ctx.fillRect(0,0,256,232); }
 }
+// GRAPHICS_IMPROVEMENT_42: title attract mode — after 600 idle frames the
+// title fades out and the camera tours 6 scenic screens, backgrounds only.
+// Screens are drawn purely via screenBG (enterScreen is never called), so
+// state.visited, player state and bgCache semantics are untouched; the 6
+// tour screens fit the 24-screen LRU cap. Slides reuse the scroll-compositor
+// math with synthetic from/to; diagonal hops slide along the dominant axis
+// (ties go horizontal).
+const ATTRACT_STOPS=[[6,0],[3,0],[7,3],[10,5],[10,7],[7,7]];
+const attract={idle:0, on:false, phase:'fade', t:0, stop:0};
+function attractSide(a,b){ // natural cardinal for the grid delta, dominant axis
+  const dx=b[0]-a[0], dy=b[1]-a[1];
+  if (Math.abs(dx)>=Math.abs(dy)) return dx>0?'E':'W';
+  return dy>0?'S':'N';
+}
+function attractBegin(){ attract.on=true; attract.phase='fade'; attract.t=0; attract.stop=0; }
+function attractEnd(){ // any key: back to the full title, idle reset
+  attract.on=false; attract.phase='fade'; attract.t=0; attract.stop=0;
+  attract.idle=0; state.titleFade=12; // quick black dip back into the title art
+}
+function drawAttract(){
+  const ph=(state.frame>>3)%4;
+  if (attract.phase==='fade'){ // 16-frame stepped fade of the title art to black
+    drawTitle();
+    ctx.fillStyle='rgba(0,0,0,'+(Math.floor(attract.t/4)/3)+')';
+    ctx.fillRect(0,0,256,232);
+    if (++attract.t>=16){ attract.phase='hold'; attract.t=0; }
+    return;
+  }
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  const cur=ATTRACT_STOPS[attract.stop];
+  ctx.save(); ctx.beginPath(); ctx.rect(0,PLAY_Y,256,ROWS*TILE); ctx.clip();
+  if (attract.phase==='hold'){
+    ctx.drawImage(screenBG(cur[0],cur[1],ph), 0, PLAY_Y);
+    if (++attract.t>=150){ attract.phase='slide'; attract.t=0; }
+  } else { // slide: 32-frame scroll-style pan to the next stop
+    const nxt=ATTRACT_STOPS[(attract.stop+1)%ATTRACT_STOPS.length];
+    const side=attractSide(cur,nxt);
+    const D=32, p=attract.t/D;
+    const dx=side==='W'?1:side==='E'?-1:0, dy=side==='N'?1:side==='S'?-1:0;
+    const ox=Math.round(dx*p*COLS*TILE), oy=Math.round(dy*p*ROWS*TILE);
+    ctx.drawImage(screenBG(cur[0],cur[1],ph), ox, PLAY_Y+oy);
+    ctx.drawImage(screenBG(nxt[0],nxt[1],ph), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+    if (++attract.t>=D){ attract.phase='hold'; attract.t=0;
+      attract.stop=(attract.stop+1)%ATTRACT_STOPS.length; } // loop the tour
+  }
+  ctx.restore();
+  drawText(ctx, 'PRESS ENTER', 128, 216, (state.frame>>4)%2===0 ? '#f8f8f8':'#787878', 1, 'center');
+}
 function drawDead(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   drawText(ctx, 'YOU HAVE FALLEN', 128, 106, '#f8f8f8', 2, 'center');
@@ -1418,18 +2413,34 @@ function drawDead(){
 // ---------------- main loop ----------------
 function frame(){
   state.frame++;
+  // GRAPHICS_IMPROVEMENT_27: the day-cycle clock pauses in title/dead; dungeons
+  // are windowless so the handoff just leaves from whatever time it is.
+  if (DAYCYCLE && state.mode!=='title' && state.mode!=='dead') dayFrames++;
   if (state.msgTimer>0) state.msgTimer--;
   const phase=(state.frame>>3)%4;
 
-  if (state.mode==='title'){ drawTitle(); requestAnimationFrame(frame); return; }
+  if (state.mode==='title'){
+    // GRAPHICS_IMPROVEMENT_42: idle counter → attract mode after 600 frames
+    attract.idle++;
+    if (!attract.on && attract.idle>=600) attractBegin();
+    if (attract.on) drawAttract(); else drawTitle();
+    requestAnimationFrame(frame); return;
+  }
 
   if (state.mode==='play'){
     if (stopT>0){ stopT--; } // hit-stop: freeze all updates, still draw the held frame
+    else if (settleT>0){ settleT--; } // GRAPHICS_IMPROVEMENT_37: landing settle — arrived screen held, control gated
     else {
       updatePlayer();
       if (state.mode==='play'){
         updateEnemies();
         updateProjectiles();
+        if (RUSTLE) updateLeaves(); // GRAPHICS_IMPROVEMENT_31: leaf arcs (freeze in hit-stop like all updates)
+        if (RIPPLES) updateRipples(); // GRAPHICS_IMPROVEMENT_33: idle water blips on lake screens
+        if (PRINTS) updatePrints(); // GRAPHICS_IMPROVEMENT_32: footprints age in play only (freeze in hit-stop too)
+        if (ENTRANCE_GLOW) updateEntranceGlow(); // GRAPHICS_IMPROVEMENT_41: spark rise + spawn clock
+        if (MIST) updateMist(); // GRAPHICS_IMPROVEMENT_44: waterfall mist particle lifetimes
+        if (ARMOS_TREMBLE) updateArmos(); // GRAPHICS_IMPROVEMENT_45: armos dust + proximity
       }
     }
   }
@@ -1469,6 +2480,8 @@ function frame(){
     }
   }
 
+  updateBanner(); // GRAPHICS_IMPROVEMENT_50: advance/queue the region-name banner
+
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
   // screen shake: jitter the playfield composite only (HUD stays rock-solid)
   let shX=0, shY=0;
@@ -1480,12 +2493,13 @@ function frame(){
   }
   ctx.save(); ctx.translate(shX, shY);
   if (state.mode==='scroll' && scroll){
-    const D=32, p=scroll.t/D;
+    const D=32, p=scrollEase(scroll.t,D); // GRAPHICS_IMPROVEMENT_37: eased (smoothstep) pan
     const dx = scroll.side==='W'?1:scroll.side==='E'?-1:0;
     const dy = scroll.side==='N'?1:scroll.side==='S'?-1:0;
     const ox = Math.round(dx*p*COLS*TILE), oy=Math.round(dy*p*ROWS*TILE);
     ctx.drawImage(screenBG(scroll.fromSc, scroll.fromSr, phase), ox, PLAY_Y+oy);
     ctx.drawImage(screenBG(scroll.toSc, scroll.toSr, phase), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+    drawScrollPlayer(scroll, p); // GRAPHICS_IMPROVEMENT_37: Link strides across the seam
   } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
     ctx.fillStyle='#881400'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
   } else if (state.mode==='cave' || state.mode==='caveout'){
@@ -1506,6 +2520,45 @@ function frame(){
     }
   } else {
     ctx.drawImage(screenBG(state.sc, state.sr, phase), 0, PLAY_Y);
+    // GRAPHICS_IMPROVEMENT_32: footprints are ground marks — directly over the
+    // background so cloud shadows darken them like the sand itself, under
+    // leaves/items/actors. Never drawn during scroll (this branch is not the
+    // scroll composite) and cleared on screen entry, so they can't dangle.
+    if (PRINTS) drawPrints();
+    // GRAPHICS_IMPROVEMENT_26: cloud shadows over the background, under every
+    // actor so Link/enemies stay bright and the HUD is never touched.
+    // Play mode only; skipped during scroll transitions — the two-screen
+    // composite makes anchoring fiddly (acceptable simplification).
+    if (state.mode==='play' && cloudsVisible()) drawCloudShadows();
+    // GRAPHICS_IMPROVEMENT_27: at night, cave/dungeon mouths glow as beacons
+    if (nightNow() && (state.mode==='play'||state.mode==='walkin'||state.mode==='enter'))
+      drawNightEmbers(phase);
+    // GRAPHICS_IMPROVEMENT_41: entrance proximity glow — over the background
+    // and cloud shadows, under reflections/leaves/items/actors. Play-mode and
+    // daytime guards live inside glowActive().
+    if (ENTRANCE_GLOW) drawEntranceGlow();
+    // GRAPHICS_IMPROVEMENT_30: water reflections — on the water surface, so
+    // after the background/cloud-shadow layer and before items/actors/effects.
+    // Play mode only (scroll transitions are explicitly skipped per spec).
+    if (REFLECT && state.mode==='play') drawReflections();
+    // GRAPHICS_IMPROVEMENT_33: ripple rings sit ON the water surface — above
+    // the background/reflection layers, below leaves/items/actors/effects.
+    if (RIPPLES) drawRipples();
+    // GRAPHICS_IMPROVEMENT_44: waterfall mist — churn band on the water surface
+    // (drawn after background, before sprites, like ripples), rising mist
+    // particles above it, and the rare rainbow wink beside the base. This branch
+    // is never the scroll composite, so all of it is suppressed during scroll.
+    if (MIST){ drawChurn(); drawMist(); drawRainbowWink(); }
+    // GRAPHICS_IMPROVEMENT_31: grass rustle leaves — over the background
+    // layers (clouds/embers/reflections), under items/actors/effects so the
+    // flecks read as kicked up behind the feet.
+    if (RUSTLE) drawLeaves();
+    // GRAPHICS_IMPROVEMENT_45: armos tremble — a jittered patch of the statue's
+    // own tile art over the cached background, under items/actors. Play-mode and
+    // proximity guards live inside drawArmos(); suppressed during scroll (this
+    // branch is not the scroll composite).
+    if (ARMOS_TREMBLE) drawArmos();
+    for(const f of effects) if (f.type==='dust') drawDust(f); // GI_29: dust sits under actors
     for(const it of floorItems) drawSpriteAt(sprite(it.type==='bombs'?'bomb':'heart'), it.x, it.y);
     for(const b of bombObjs) drawSpriteAt(sprite('bomb'), b.x-8, b.y-8);
     if (!(state.mode==='dying' && state.deathT>=20)){ // Link dies alone: actors vanish after the flash
@@ -1513,6 +2566,8 @@ function frame(){
       for(const p of projectiles) drawProjectile(p);
     }
     for(const f of effects){
+      if (f.type==='dust') continue; // GI_29: drawn under actors above
+      if (f.type==='ripple') continue; // GRAPHICS_IMPROVEMENT_33: rendered by drawRipples, under sprites
       if (f.type==='flash'){ // enemy sprite drawn solid-white for the killing frame
         const o=f.img.outlined||0;
         ctx.drawImage(f.img, Math.round(f.x)-o, Math.round(f.y+PLAY_Y)-o);
@@ -1544,6 +2599,9 @@ function frame(){
         continue;
       }
       if (f.type==='beamsplit'){ drawBeamSplit(f); continue; }
+      if (f.type==='shatter'){ drawShatter(f); continue; }           // GRAPHICS_IMPROVEMENT_48
+      if (f.type==='spearstick'){ drawStuckSpear(f); continue; }     // GRAPHICS_IMPROVEMENT_48
+      if (f.type==='embersplash'){ drawEmberSplash(f); continue; }   // GRAPHICS_IMPROVEMENT_48
       ctx.fillStyle=(f.t>>1)%2?'#f8f8f8':'#f8b800';
       const r=16-f.t;
       ctx.fillRect(f.x+8-r/2, PLAY_Y+f.y+8-r/2, 2, 2);
@@ -1564,6 +2622,9 @@ function frame(){
     }
   }
   ctx.restore(); // end screen-shake translate
+  // GRAPHICS_IMPROVEMENT_27: ambient day-cycle wash over the whole playfield
+  // (background, sprites, effects) but under the HUD and the low-health alarm.
+  drawDayTint();
   // GRAPHICS_IMPROVEMENT_25: low-health alarm — 4px dark-red tinge framing the playfield,
   // breathing on the hearts' 16-frame cycle. rgba overlay route (overlays are palcheck-exempt).
   // Play mode only: 'dying' has its own red flash and can never coincide with this.
@@ -1572,6 +2633,7 @@ function frame(){
     ctx.fillRect(0,PLAY_Y,256,4); ctx.fillRect(0,228,256,4);
     ctx.fillRect(0,PLAY_Y+4,4,168); ctx.fillRect(252,PLAY_Y+4,4,168);
   }
+  drawBanner(); // GRAPHICS_IMPROVEMENT_50: region name over the playfield, under the HUD
   drawHUD();
   if (state.mode==='dying' && state.deathT>100){ // alpha ramp to black under the poof
     ctx.fillStyle='rgba(0,0,0,'+Math.min(1,(state.deathT-100)/40)+')';

@@ -27,6 +27,8 @@ GameAPI.registerLevel(4, {
   triforceRoom:'3,0',      //   (the boss-door open/shut logic assumes this N/S pair)
   stairsRoom:'5,3',        // or null. If set: that room needs tmpl:'stairs',
                            //   and rooms must include a 'basement' entry with an item.
+  bossName:'SERPENTA',     // OPTIONAL: name on the boss-room intro banner; defaults
+                           //   to the boss room's boss enemy type, uppercased.
   theme:{ ... },           // OPTIONAL per-dungeon colors — see "Theme" below
   rooms:{ '3,5':{ tmpl:'plain', enemies:[] }, ... }
 });
@@ -70,6 +72,9 @@ Constraints (the harness enforces the first two):
   lockN:true,                        // locks THIS room's north door (only N locks exist)
   secretN:true,                      // THIS room's north wall is a hidden bombable wall
   secretE:true,                      // ... or its east wall (renders as plain wall until bombed)
+  dark:true,                         // OPTIONAL: unlit room — black beyond a banded light
+                                     //   radius around Link; torches/beams/fireballs glow,
+                                     //   bombs light the whole room. Avoid precision rooms.
   text:['LINE ONE','LINE TWO'],      // for tmpl:'oldman' (original text only!)
 }
 ```

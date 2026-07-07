@@ -83,6 +83,8 @@ const TILE=16, COLS=16, ROWS=11, HUD_H=56, PLAY_Y=HUD_H;
 // GRAPHICS_IMPROVEMENT_12: hit-stop & screen shake (consts allow A/B toggling)
 const HITSTOP=true, SHAKE=true;
 let stopT=0, shakeT=0, shakeMag=0;
+let settleT=0; // GRAPHICS_IMPROVEMENT_37: post-scroll landing settle (control gated N frames)
+let grabFlash=0; // GRAPHICS_IMPROVEMENT_38: wallmaster-grab dark-teal playfield flash (frames left)
 function hitStop(n){ if (HITSTOP) stopT=Math.min(12, Math.max(stopT, n)); } // never stacks past 12
 function shake(t,mag){ if (!SHAKE) return; shakeT=Math.max(shakeT,t); shakeMag=Math.min(3, Math.max(shakeMag,mag)); }
 
@@ -640,9 +642,11 @@ const PAL_SWAPS = {
   hurtR: { g:'#f83800' },                          // tunic -> red
   hurtO: { g:'#e45c10' },                          // tunic -> orange
   hurtW: Object.fromEntries(Object.keys(PAL).filter(c=>c!=='k').map(c=>[c,'#f8f8f8'])), // all non-black -> white
+  silh: Object.fromEntries(Object.keys(PAL).map(c=>[c,'#000000'])), // GRAPHICS_IMPROVEMENT_35: boss-intro black silhouette
   heartEmpty: { r:'#503000' },                     // spent heart container
   heartLow: { r:'#f87858' },                       // GRAPHICS_IMPROVEMENT_25: low-health bright pulse
   cursA: { r:'#f85898' }, cursB: { r:'#e40058' },  // file-select cursor blink
+  triWhite: { y:'#fcfcfc' },                       // GRAPHICS_IMPROVEMENT_46: level-clear triforce pulse
 };
 const sprCache = {};
 // low-contrast sprites get a 1px outline (zol uses a brightened palette instead)
@@ -786,7 +790,7 @@ const sfx = {
 // ---------------- dungeon layouts (approximations of the classic shapes) ----------------
 // rooms keyed "col,row" on a 6x6 grid
 const LEVELS = {
- 1: { name:'EAGLE', entrance:'3,5', bossRoom:'3,1', triforceRoom:'3,0', stairsRoom:'5,3',
+ 1: { name:'EAGLE', entrance:'3,5', bossRoom:'3,1', triforceRoom:'3,0', stairsRoom:'5,3', bossName:'AQUAMENTUS',
   rooms:{
    '3,5':{name:'entrance', tmpl:'plain', enemies:[]},
    '2,5':{name:'westfoot', tmpl:'blocks', enemies:['keese','keese','keese'], drop:'key'},
@@ -800,12 +804,12 @@ const LEVELS = {
    '3,3':{name:'crossing', tmpl:'oldman', enemies:[], lockN:true, text:['THE BOW WAITS BELOW','THE EASTERN WING.']},
    '4,3':{name:'eastmid',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang'},
    '5,3':{name:'easttip',  tmpl:'stairs', enemies:['keese','keese','wallmaster']},
-   '3,2':{name:'grabber',  tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true},
+   '3,2':{name:'grabber',  tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true, dark:true},
    '3,1':{name:'boss',     tmpl:'boss',   enemies:['aquamentus']},
    '3,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
    'basement':{name:'basement', tmpl:'basement', enemies:[], item:'bow'},
   }},
- 2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null,
+ 2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null, bossName:'DODONGO',
   theme:{ wall:'#008888', wallDark:'#004058', wallLight:'#58f898',
           block:'#008888', floor:'#000000', grid:'#004058' },
   rooms:{
@@ -817,11 +821,11 @@ const LEVELS = {
    '2,3':{name:'spine-m',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'magboomerang', lockN:true},
    '1,3':{name:'arc-m',    tmpl:'plain',  enemies:['rope','rope','rope','rope'], drop:'bombs'},
    '2,2':{name:'sage',     tmpl:'oldman', enemies:[], lockN:true, text:['THE BEAST BELOW THE MOON','FEARS A MIGHTY BLAST.']},
-   '1,2':{name:'arc-n',    tmpl:'blocks', enemies:['goriya','goriya','rope'], drop:'key'},
+   '1,2':{name:'arc-n',    tmpl:'blocks', enemies:['goriya','goriya','rope'], drop:'key', dark:true},
    '2,1':{name:'boss',     tmpl:'boss',   enemies:['dodongo']},
    '2,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
   }},
- 3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3',
+ 3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3', bossName:'MANHANDLA',
   theme:{ wall:'#e45c10', wallDark:'#503000', wallLight:'#fca044',
           block:'#a81000', floor:'#000000', grid:'#503000' },
   rooms:{
@@ -882,13 +886,18 @@ function lockId(key, side){
 
 // ---------------- game state ----------------
 function freshLvl(){ return { visited:new Set(), cleared:new Set(), taken:new Set(),
-  opened:new Set(), bombed:new Set(), bossDead:false, hasMap:false, hasCompass:false }; }
+  opened:new Set(), bombed:new Set(), bossDead:false, hasMap:false, hasCompass:false,
+  bossIntroSeen:false,
+  reveal:{} }; } // GRAPHICS_IMPROVEMENT_35: session-only, never persisted
+                 // GRAPHICS_IMPROVEMENT_43: reveal = {cellKey:frameStamp} for minimap ping/sweep
 const state = {
   mode:'title',                 // title | play | scroll | dying | dead | itemget | levelclear | win
   room: ENTRANCE,
   lvls:{1:freshLvl(),2:freshLvl(),3:freshLvl()},
   frame:0, msg:null, msgTimer:0, deathT:0, itemGet:null, itemT:0,
+  winT:0,                       // GRAPHICS_IMPROVEMENT_36: frames since win-screen entry (assembly clock)
   titleFade:30,                 // GRAPHICS_IMPROVEMENT_16: black->scene ramp on title show
+  bossIntro:-1,                 // GRAPHICS_IMPROVEMENT_35: intro frame counter, -1 = inactive
 };
 setLevel(1);
 const player = {
@@ -896,6 +905,9 @@ const player = {
   hp:6, maxhp:6,                // half-hearts
   keys:0, bombs:0, hasBoomerang:false, magBoomer:false, hasBow:false, hasRaft:false,
   atk:0, inv:0, dead:false, stairCool:0, swordDisabled:0, stepDist:0, idleT:0,
+  beamSwing:false, beamFlash:0, // GRAPHICS_IMPROVEMENT_39: beam-ready blade shimmer state
+  // GRAPHICS_IMPROVEMENT_29: wall-push feedback state
+  pushT:0, pushDir:'down', pushOX:0, pushOY:0, pushSide:1, pushDoorSide:null,
 };
 let enemies=[], projectiles=[], floorItems=[], effects=[], bombObjs=[];
 // GRAPHICS_IMPROVEMENT_24: HUD acknowledgment timers (heart white-flash, counter bounces)
@@ -928,7 +940,8 @@ function applySaveRecord(r){
   for(const n of Object.keys(LEVELS)) state.lvls[n]=freshLvl();
   if (r.lvls) for(const n in r.lvls){ const d=r.lvls[n];
     if (state.lvls[n]) state.lvls[n]={visited:new Set(d.v), cleared:new Set(d.c),
-      taken:new Set(d.t), opened:new Set(d.o), bossDead:!!d.b, hasMap:!!d.m, hasCompass:!!d.k}; }
+      taken:new Set(d.t), opened:new Set(d.o), bossDead:!!d.b, hasMap:!!d.m, hasCompass:!!d.k,
+      bossIntroSeen:false, reveal:{}}; } // GRAPHICS_IMPROVEMENT_35: intro replays each session (old saves lack it)
   player.hp=6; player.maxhp=6; player.keys=0; player.bombs=0;
   player.hasBoomerang=player.magBoomer=player.hasBow=player.hasRaft=false; player.magicKey=false;
   Object.assign(player, r.p||{});
@@ -996,7 +1009,10 @@ window.addEventListener('keydown', e=>{
     if (state.mode==='title'){ fs.row=0; state.mode='fileselect'; }
     else if (state.mode==='dead') startGame();
     else if (state.mode==='levelclear') nextLevel();
-    else if (state.mode==='win') { state.mode='title'; state.titleFade=30; }
+    else if (state.mode==='win') { // GRAPHICS_IMPROVEMENT_36: first Enter skips the assembly, second exits
+      if (state.winT<90) state.winT=90;
+      else { state.mode='title'; state.titleFade=30; }
+    }
   }
 });
 window.addEventListener('keyup', e=>{ keys[e.key.toLowerCase()]=false; });
@@ -1079,6 +1095,9 @@ function overlap(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a
 function enterRoom(key, fromSide){
   state.room = key;
   LS.visited.add(key);
+  // GRAPHICS_IMPROVEMENT_43: stamp first-sight frame so drawHUD pings the new cell
+  if (!LS.reveal) LS.reveal={};
+  if (!(key in LS.reveal)) LS.reveal[key]=state.frame;
   solids = buildSolids(key);
   enemies=[]; projectiles=[]; floorItems=[]; effects=[]; bombObjs=[]; boomerangObj=null;
   pendingDrops=[]; // drops only ever appear in the room they were earned in
@@ -1105,6 +1124,13 @@ function enterRoom(key, fromSide){
       enemies.push({type:'keese', x:bx, y:7.4*TILE, w:14,h:14, hp:1, dir:'down',
                     t:0, inv:0, stun:0, vx:0, vy:0, a:Math.random()*6.28,
                     spawnT: -(enemies.length*6)}); // materialize in sequence too
+  }
+  // GRAPHICS_IMPROVEMENT_35: boss-intro theater on the FIRST entry with the boss
+  // alive — once per level per session (never after boss death, never on re-entry)
+  state.bossIntro=-1;
+  if (key===L.bossRoom && !LS.bossDead && !LS.bossIntroSeen &&
+      enemies.some(e=>isBossType(e.type))){
+    LS.bossIntroSeen=true; state.bossIntro=0; biAtkLatch=held.attack();
   }
   saveActive(); // autosave progress (keys, doors, items) as you explore
 }
@@ -1174,8 +1200,12 @@ function hurtPlayer(dmg, srcx){
   // knockback
   const kx = player.x+8 < srcx ? -20 : 20;
   const nx = player.x + kx;
-  if (!rectSolid(nx, player.y+2, 12, 12)) player.x = nx;
-  if (player.hp<=0){ player.hp=0; player.dead=true; state.mode='dying'; state.deathT=0; Music.stop(); saveActive(); } // sfx.die() fires at spin start
+  if (!rectSolid(nx, player.y+2, 12, 12)){
+    // GRAPHICS_IMPROVEMENT_38: record the pre-yank position for the afterimage smear
+    player.smear = {fromX: player.x, fromY: player.y, frames: 6};
+    player.x = nx;
+  }
+  if (player.hp<=0){ player.hp=0; player.dead=true; player.smear=null; state.mode='dying'; state.deathT=0; Music.stop(); saveActive(); } // sfx.die() fires at spin start
 }
 // death sequence: world flash (0-20) -> spin (20-80) -> collapse (80-100) -> poof+fade (100-140) -> dead
 function updateDying(){
@@ -1307,18 +1337,26 @@ function pickup(it){
   const key=state.room;
   switch(it.type){
     case 'key': player.keys++; sfx.key(); LS.taken.add(key); toast('YOU GOT A KEY'); hudFx.keyBounceT=6; break;
-    case 'map': LS.hasMap=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE MAP'); break;
+    case 'map': LS.hasMap=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE MAP');
+      // GRAPHICS_IMPROVEMENT_43: map reveals every cell at once — stagger the reveal
+      // stamps 2 frames apart in grid order so the minimap sweeps in.
+      if (!LS.reveal) LS.reveal={};
+      { let gi=0; for(let r=0;r<6;r++)for(let c=0;c<6;c++){ const kk=c+','+r; if(!R[kk]) continue;
+          if ((R[kk].secretN||R[kk].secretE) && !LS.visited.has(kk)) continue;
+          LS.reveal[kk]=state.frame+gi*2; gi++; } }
+      break;
     case 'compass': LS.hasCompass=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE COMPASS'); break;
     case 'boomerang': player.hasBoomerang=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE BOOMERANG'); break;
     case 'bow': player.hasBow=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE BOW'); break;
     case 'bombs': player.bombs+=4; sfx.item(); toast('YOU GOT BOMBS (PRESS C)'); hudFx.bombBounceT=6; break;
     case 'magboomerang': player.hasBoomerang=true; player.magBoomer=true; sfx.item(); LS.taken.add(key); toast('THE MAGICAL BOOMERANG!'); break;
     case 'raft': player.hasRaft=true; sfx.item(); LS.taken.add(key); toast('YOU GOT THE RAFT'); break;
-    case 'heartcontainer': player.maxhp+=2; player.hp=player.maxhp; sfx.heart(); LS.taken.add('heart'); toast('YOUR LIFE GROWS!'); break;
+    case 'heartcontainer': player.maxhp+=2; player.hp=player.maxhp; sfx.heart(); LS.taken.add('heart'); toast('YOUR LIFE GROWS!'); player.beamFlash=12; break; // GRAPHICS_IMPROVEMENT_39: charge flash
     case 'heart': {
       const healed = player.hp < player.maxhp;
       player.hp=Math.min(player.maxhp, player.hp+2); sfx.heart();
       if (healed){ hudFx.heartFlashT=8; hudFx.heartIdx=Math.ceil(player.hp/2)-1; } // flash the cell that gained
+      if (healed && player.hp===player.maxhp) player.beamFlash=12; // GRAPHICS_IMPROVEMENT_39: beam back online
       break;
     }
     case 'triforce':
@@ -1350,7 +1388,10 @@ function applyUrlLevel(){
   // direct-launch a dungeon: index.html?level=N (used by the overworld's dungeon mouths)
   if (typeof location!=='undefined' && location.search){
     const urlLvl = parseInt(new URLSearchParams(location.search).get('level'), 10);
-    if (LEVELS[urlLvl]) setLevel(urlLvl);
+    if (LEVELS[urlLvl]){ setLevel(urlLvl);
+      // GRAPHICS_IMPROVEMENT_43: signal the overworld map this dungeon has been entered
+      try{ store.setItem('zeldaEnteredDungeon:'+urlLvl, '1'); }catch(e){}
+    }
   }
 }
 function beginRun(){
@@ -1385,6 +1426,7 @@ function startGame(){ // revive after death at the current level's entrance
   saveActive();
 }
 function nextLevel(){
+  fw=null; // GRAPHICS_IMPROVEMENT_46: no firework bleed into the next level's first frame
   setLevel(LVL+1);
   player.x=7.5*TILE; player.y=8*TILE; player.dir='up';
   state.mode='play';
@@ -1412,7 +1454,27 @@ function tryUnlock(){
   }
 }
 
+// GRAPHICS_IMPROVEMENT_29: accumulate the blocked-push timer and, past the
+// threshold, set the 1px lean and periodically spawn a dust puff at Link's
+// leading edge. Reset on any successful move or input release.
+function updatePushDust(pushing){
+  if (pushing && state.mode==='play'){
+    player.pushT++;
+    if (player.pushT>20){
+      const [pdx,pdy]=DIRV[player.pushDir];
+      player.pushOX=pdx; player.pushOY=pdy; // lean 1px into the wall (visual only)
+      if (player.pushT%16===0){ // dust puff, alternating side of the centerline
+        player.pushSide=-(player.pushSide||1);
+        const s=player.pushSide, perpx=-pdy, perpy=pdx;
+        effects.push({type:'dust', x:player.x+8+pdx*8+perpx*s*3, y:player.y+8+pdy*8+perpy*s*3, t:12, t0:12});
+      }
+    } else { player.pushOX=0; player.pushOY=0; }
+  } else {
+    player.pushT=0; player.pushOX=0; player.pushOY=0; player.pushDoorSide=null;
+  }
+}
 function updatePlayer(){
+  if (player.beamFlash>0) player.beamFlash--; // GRAPHICS_IMPROVEMENT_39: charge-flash timer
   if (state.room==='basement'){ updateBasementPlayer(); return; }
   player.climbing=false;
   if (player.inv>0) player.inv--;
@@ -1424,6 +1486,8 @@ function updatePlayer(){
   if (player.atk>0){ player.atk--; }
   else if (held.attack() && !player._atkHeld && player.swordDisabled<=0){
     player.atk=14; player.idleT=0; player._swungHit=new Set(); sfx.sword();
+    // GRAPHICS_IMPROVEMENT_39: latch beam-ready at swing start so losing health mid-swing keeps the shimmer
+    player.beamSwing = (player.hp===player.maxhp);
     // sword beam at full health
     if (player.hp===player.maxhp){
       const [dx,dy]=DIRV[player.dir];
@@ -1449,6 +1513,7 @@ function updatePlayer(){
   player._cHeld=!!keys['c'];
 
   // movement (not while stabbing)
+  let pushing=false;
   if (player.atk<=8){
     let dx=0,dy=0;
     if (held.up()) dy=-1; else if (held.down()) dy=1;
@@ -1464,8 +1529,20 @@ function updatePlayer(){
       if (!rectSolid(player.x+box.x, ny+box.y, box.w, box.h)) player.y=ny;
       player.stepDist += Math.abs(player.x-ox)+Math.abs(player.y-oy); // only real motion animates the walk
       tryUnlock();
+      // GRAPHICS_IMPROVEMENT_29: blocked toward a solid on the moving axis (not a
+      // free screen-edge exit, which changes position) ⇒ sustained-push feedback.
+      const movedAxis = dx ? (player.x!==ox) : (player.y!==oy);
+      if (!movedAxis && player.atk<=0){
+        pushing=true; player.pushDir=player.dir; player.pushDoorSide=null;
+        if (player.keys<=0){ // dungeon tell: pushing a locked door with no key
+          const bx=(dx?nx:player.x)+box.x, by=(dy?ny:player.y)+box.y;
+          for(const d of doorRects(state.room))
+            if (d.st==='locked' && bx<d.x+d.w && bx+box.w>d.x && by<d.y+d.h && by+box.h>d.y){ player.pushDoorSide=d.side; break; }
+        }
+      }
     }
   }
+  updatePushDust(pushing);
   // room exit through door gaps
   const key=state.room;
   if (key!=='basement'){
@@ -1519,6 +1596,7 @@ function updateBasementPlayer(){
   else if (held.attack() && !player._atkHeld && player.swordDisabled<=0 && !player.climbing
            && (player.dir==='left'||player.dir==='right')){
     player.atk=14; player._swungHit=new Set(); sfx.sword();
+    player.beamSwing = (player.hp===player.maxhp); // GRAPHICS_IMPROVEMENT_39
   }
   player._atkHeld = held.attack();
   const sp=1.2;
@@ -1582,7 +1660,12 @@ function startScroll(side){
   if (!R[nb]){ // clamp
     player.x=Math.max(0,Math.min(player.x,(COLS-1)*TILE)); player.y=Math.max(0,Math.min(player.y,(ROWS-1)*TILE)); return;
   }
-  scroll={side, t:0, from:state.room, to:nb, fromBg:renderRoomBG(state.room), toBg:null};
+  // GRAPHICS_IMPROVEMENT_37: capture Link's start edge + landing spot so he can
+  // stride across the seam during the scroll (endX/endY mirror updateScroll's landing).
+  const endX = side==='W'?(COLS-2)*TILE-2 : side==='E'?1*TILE+2 : player.x;
+  const endY = side==='N'?(ROWS-2)*TILE-2 : side==='S'?1*TILE+2 : player.y;
+  scroll={side, t:0, from:state.room, to:nb, fromBg:renderRoomBG(state.room), toBg:null,
+          startX:player.x, startY:player.y, endX, endY, dir:player.dir, walk:0};
   // prepare target
   state.mode='scroll';
 }
@@ -1626,8 +1709,10 @@ function updateEnemies(){
           const nx=e.x+e.vx, ny=e.y+e.vy;
           if (!rectSolid(nx,e.y,12,12)) e.x=nx;
           if (!rectSolid(e.x,ny,12,12)) e.y=ny;
-        } else if (Math.random()<0.02){
-          const d=randDir(); e.vx=DIRV[d][0]*1.6; e.vy=DIRV[d][1]*1.6; e.hop=14;
+          if (e.hop===0) e.land=5; // GRAPHICS_IMPROVEMENT_47: 3 heavy + 2 settle
+        } else if (e.land>0){ e.land--;
+        } else { e.bt=(e.bt||0)+1;
+          if (Math.random()<0.02){ const d=randDir(); e.vx=DIRV[d][0]*1.6; e.vy=DIRV[d][1]*1.6; e.hop=14; e.hopMax=14; }
         }
         break;
       }
@@ -1636,8 +1721,10 @@ function updateEnemies(){
           const nx=e.x+e.vx, ny=e.y+e.vy;
           if (!rectSolid(nx,e.y,14,14)) e.x=nx;
           if (!rectSolid(e.x,ny,14,14)) e.y=ny;
-        } else if (Math.random()<0.015){
-          const d=randDir(); e.vx=DIRV[d][0]*1.1; e.vy=DIRV[d][1]*1.1; e.hop=16;
+          if (e.hop===0) e.land=5; // GRAPHICS_IMPROVEMENT_47
+        } else if (e.land>0){ e.land--;
+        } else { e.bt=(e.bt||0)+1;
+          if (Math.random()<0.015){ const d=randDir(); e.vx=DIRV[d][0]*1.1; e.vy=DIRV[d][1]*1.1; e.hop=16; e.hopMax=16; }
         }
         break;
       }
@@ -1700,18 +1787,25 @@ function updateEnemies(){
         break;
       }
       case 'stalfos': case 'goriya': {
-        const sp = e.type==='goriya'?0.8:0.7;
-        const [dx,dy]=DIRV[e.dir];
-        const nx=e.x+dx*sp, ny=e.y+dy*sp;
-        if (rectSolid(nx,ny,14,14) || Math.random()<0.01) e.dir=randDir();
-        else { e.x=nx; e.y=ny; }
+        // GRAPHICS_IMPROVEMENT_40: a goriya planted in its throw wind-up stops
+        // moving — planting to throw is what makes the boomerang dodgeable.
+        if (!(e.type==='goriya' && e.tele>0)){
+          const sp = e.type==='goriya'?0.8:0.7;
+          const [dx,dy]=DIRV[e.dir];
+          const nx=e.x+dx*sp, ny=e.y+dy*sp;
+          if (rectSolid(nx,ny,14,14) || Math.random()<0.01) e.dir=randDir();
+          else { e.x=nx; e.y=ny; }
+        }
         if (e.type==='goriya'){
-          e.cool--;
-          if (e.cool<=0){
-            e.cool=120+Math.random()*120;
-            // throw boomerang at player axis
-            const ang=Math.atan2(py-e.y, px-e.x);
-            projectiles.push({who:'enemy', type:'eboomer', x:e.x+6,y:e.y+6, vx:Math.cos(ang)*2.2, vy:Math.sin(ang)*2.2, w:8,h:8, t:0, home:e});
+          if (e.tele>0){
+            // 16-frame wind-up — the boomerang leaves his hand at window end
+            if (--e.tele<=0){
+              const ang=Math.atan2(py-e.y, px-e.x);
+              projectiles.push({who:'enemy', type:'eboomer', x:e.x+6,y:e.y+6, vx:Math.cos(ang)*2.2, vy:Math.sin(ang)*2.2, w:8,h:8, t:0, home:e});
+              e.cool=120+Math.random()*120-16;
+            }
+          } else if (--e.cool<=0){
+            e.tele=16;
           }
         }
         break;
@@ -1735,6 +1829,7 @@ function updateEnemies(){
           // grab: send back to entrance
           if (overlap(pbox,{x:e.x,y:e.y,w:14,h:14}) && player.inv<=0){
             sfx.hurt(); player.inv=60;
+            grabFlash=2; // GRAPHICS_IMPROVEMENT_38: dark-teal "GRABBED!" playfield flash, distinct from damage red
             enterRoom(ENTRANCE); player.x=7.5*TILE; player.y=8*TILE; player.dir='up';
             toast('IT DRAGGED YOU BACK!');
             return;
@@ -1746,14 +1841,19 @@ function updateEnemies(){
         // drift up/down and slightly left/right
         e.y = 3.2*TILE + Math.sin(e.t*0.02)*14;
         e.x = e.baseX + Math.sin(e.t*0.013)*8;
-        e.cool--;
-        if (e.cool<=0){
-          e.cool=110;
-          for(const spread of [-0.35,0,0.35]){
-            const ang=Math.atan2(py-(e.y+8), px-(e.x+28))+spread;
-            projectiles.push({who:'enemy', type:'fireball', x:e.x+26,y:e.y+8, vx:Math.cos(ang)*1.8, vy:Math.sin(ang)*1.8, w:6,h:6});
+        // GRAPHICS_IMPROVEMENT_40: 12-frame head flicker telegraphs the volley
+        // (the existing beep still fires with the shot).
+        if (e.tele>0){
+          if (--e.tele<=0){
+            for(const spread of [-0.35,0,0.35]){
+              const ang=Math.atan2(py-(e.y+8), px-(e.x+28))+spread;
+              projectiles.push({who:'enemy', type:'fireball', x:e.x+26,y:e.y+8, vx:Math.cos(ang)*1.8, vy:Math.sin(ang)*1.8, w:6,h:6});
+            }
+            beep(300,0.2,'sawtooth',0.1,-100);
+            e.cool=110-12;
           }
-          beep(300,0.2,'sawtooth',0.1,-100);
+        } else if (--e.cool<=0){
+          e.tele=12;
         }
         break;
       }
@@ -1777,13 +1877,25 @@ function updateEnemies(){
   }
 }
 
+// GRAPHICS_IMPROVEMENT_48: projectile impact sparks — inward ember splash on fireball
+// death, grey sparks where Link's boomerang taps a wall. Capped at 6 live impacts; all
+// clear on room exit (effects=[]). Enemy boomerang (eboomer) returns home — no impact.
+const IMPACT_TYPES=['embersplash','wtap'];
+function addImpact(f){
+  let n=0; for(const e of effects) if (IMPACT_TYPES.includes(e.type)) n++;
+  if (n>=6) return;
+  effects.push(f);
+}
+function spawnImpact(p){
+  if (p.type==='fireball') addImpact({type:'embersplash', x:p.x+p.w/2, y:p.y+p.h/2, t:6});
+}
 function updateProjectiles(){
   const pbox={x:player.x+2,y:player.y+3,w:12,h:12};
   for(const p of [...projectiles]){
     p.x+=p.vx; p.y+=p.vy; p.t=(p.t||0)+1;
     // GRAPHICS_IMPROVEMENT_23: ring buffer of last 3 positions for motion trails
     (p.trail||(p.trail=[])).push({x:p.x,y:p.y}); if (p.trail.length>3) p.trail.shift();
-    let dead=false;
+    let dead=false, onPlayer=false, onTerrain=false;
     if (p.type==='eboomer' && p.t>50){ // return to thrower
       const h=p.home;
       if (h && enemies.includes(h)){
@@ -1793,7 +1905,9 @@ function updateProjectiles(){
     }
     if (p.x<-8||p.x>COLS*TILE+8||p.y<-8||p.y>ROWS*TILE+8) dead=true;
     if (p.who==='enemy'){
-      if (overlap(pbox,{x:p.x,y:p.y,w:p.w,h:p.h})){ hurtPlayer(1,p.x); dead=true; }
+      if (overlap(pbox,{x:p.x,y:p.y,w:p.w,h:p.h})){ hurtPlayer(1,p.x); dead=true; onPlayer=true; }
+      // GRAPHICS_IMPROVEMENT_48: fireballs splash inward against solid walls (eboomer returns, never wall-dies)
+      else if (p.type==='fireball' && rectSolid(p.x,p.y,p.w,p.h)){ dead=true; onTerrain=true; }
     } else { // link beam
       if (p.type==='beam' && rectSolid(p.x,p.y,p.w,p.h)){ // wall impact: split into two chevrons
         dead=true;
@@ -1806,14 +1920,19 @@ function updateProjectiles(){
         }
       }
     }
-    if (dead) projectiles.splice(projectiles.indexOf(p),1);
+    if (dead){
+      if (p.who==='enemy') spawnImpact(p, onPlayer, onTerrain); // GRAPHICS_IMPROVEMENT_48
+      projectiles.splice(projectiles.indexOf(p),1);
+    }
   }
   // link boomerang
   if (boomerangObj){
     const b=boomerangObj; b.t++; b.spin++;
     if (b.phase==='out'){
       b.x+=b.vx; b.y+=b.vy;
-      if (b.t>(player.magBoomer?38:26) || rectSolid(b.x,b.y,8,8)) b.phase='back';
+      if (b.t>(player.magBoomer?38:26)) b.phase='back';
+      // GRAPHICS_IMPROVEMENT_48: boomerang turns back off a wall — 2 grey spark pixels at the tap
+      else if (rectSolid(b.x,b.y,8,8)){ b.phase='back'; addImpact({type:'wtap', x:b.x, y:b.y, t:6}); }
     } else {
       const ang=Math.atan2(player.y+6-b.y, player.x+6-b.x);
       b.x+=Math.cos(ang)*3.4; b.y+=Math.sin(ang)*3.4;
@@ -1868,6 +1987,7 @@ function updateProjectiles(){
 function updateScroll(){
   const s=scroll; s.t++;
   const D=32; // frames
+  s.walk += 2; // GRAPHICS_IMPROVEMENT_37: visual-only walk counter (legs stride, gameplay stepDist frozen)
   if (s.t===1){ /* target bg rendered lazily below */ }
   if (s.t>=D){
     // land in the new room
@@ -1883,7 +2003,21 @@ function updateScroll(){
     if (side==='W') player.x=(COLS-2)*TILE-2;
     if (side==='E') player.x=1*TILE+2;
     scroll=null; state.mode='play';
+    settleT=2; // GRAPHICS_IMPROVEMENT_37: hold the arrived room 2 frames before control resumes
   }
+}
+// GRAPHICS_IMPROVEMENT_37: smoothstep eases the scroll (2 frames of ramp at each
+// end); positions still snap to whole pixels so the total travel stays exact.
+function scrollEase(t,D){ const u=Math.min(1,t/D); return 3*u*u-2*u*u*u; }
+// draw Link mid-scroll: lerp start edge -> landing spot on the eased curve, legs
+// animating off the visual walk counter (his gameplay stepDist never moves here).
+function drawScrollPlayer(s,p){
+  const sx=player.x, sy=player.y, sd=player.dir, ss=player.stepDist;
+  player.x=Math.round(s.startX+(s.endX-s.startX)*p);
+  player.y=Math.round(s.startY+(s.endY-s.startY)*p);
+  player.dir=s.dir; player.stepDist=s.walk;
+  drawPlayer();
+  player.x=sx; player.y=sy; player.dir=sd; player.stepDist=ss;
 }
 
 // ---------------- rendering ----------------
@@ -1925,6 +2059,15 @@ function renderBasementBG(){
     g.fillRect(h.x0*TILE, h.y0*TILE, (h.x1-h.x0+1)*TILE, (h.y1-h.y0+1)*TILE);
   drawLadder(g, 2*TILE, 0, BAS.corridorFeet);           // tall ladder
   drawLadder(g, 11*TILE, BAS.ledgeFeet, BAS.corridorFeet); // short ladder
+  // GRAPHICS_IMPROVEMENT_49: the cellar gets the full stepped vignette,
+  // quantized to tiles and measured from the canvas edge (no doors down here)
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const d=Math.min(x, COLS-1-x, y, ROWS-1-y);
+    if (d>=2) continue;
+    const corner=(x===0||x===COLS-1)&&(y===0||y===ROWS-1);
+    g.fillStyle='rgba(0,0,0,'+(corner?0.28:0.18)+')';
+    g.fillRect(x*TILE, y*TILE, TILE, TILE);
+  }
   return c;
 }
 
@@ -1984,6 +2127,30 @@ function renderRoomBG(key, phase){
     for(const [rx,ry] of [[5,5],[13,9],[22,4],[27,8]])
       g.fillRect(hx+(vert?rx:ry+hw-12), hy+(vert?ry+hh-12:rx), 2, 2);
   }
+  // GRAPHICS_IMPROVEMENT_49: baked tile-quantized corner vignette + wall contact shadow.
+  // Door approach tiles (gap cells + one tile into the room) stay bright — light
+  // spills through doorways and signposts exits.
+  const bright=new Set();
+  if (!sol[1][7])       for(const x of [7,8]) bright.add(x+','+2);
+  if (!sol[ROWS-2][7])  for(const x of [7,8]) bright.add(x+','+(ROWS-3));
+  if (!sol[5][1])       for(const y of [4,5,6]) bright.add(2+','+y);
+  if (!sol[5][COLS-2])  for(const y of [4,5,6]) bright.add((COLS-3)+','+y);
+  for(let y=2;y<ROWS-2;y++)for(let x=2;x<COLS-2;x++){
+    if (sol[y][x]) continue; // floor tiles only
+    // contact shadow: walls (and solid blocks) shade the floor along their base
+    g.fillStyle='rgba(0,0,0,0.22)';
+    if (sol[y-1][x]) g.fillRect(x*TILE, y*TILE, TILE, 2);
+    if (sol[y+1][x]) g.fillRect(x*TILE, (y+1)*TILE-2, TILE, 2);
+    if (sol[y][x-1]) g.fillRect(x*TILE, y*TILE, 2, TILE);
+    if (sol[y][x+1]) g.fillRect((x+1)*TILE-2, y*TILE, 2, TILE);
+    if (bright.has(x+','+y)) continue;
+    // stepped vignette: outer two floor rings darken, literal corners darkest
+    const d=Math.min(x-2, COLS-3-x, y-2, ROWS-3-y);
+    if (d>=2) continue;
+    const corner=(x===2||x===COLS-3)&&(y===2||y===ROWS-3);
+    g.fillStyle='rgba(0,0,0,'+(corner?0.28:0.18)+')';
+    g.fillRect(x*TILE, y*TILE, TILE, TILE);
+  }
   // wall torches: boss and old-man rooms get flames at the four inner wall
   // corners, flickering 1px between the two background phases
   if (room.tmpl==='boss' || room.tmpl==='oldman'){
@@ -2003,7 +2170,9 @@ function drawDoors(g, key, ox, oy){
   for(const d of doorRects(key)){
     if (d.st==='locked'){
       g.fillStyle='#ac7c00'; g.fillRect(ox+d.x, oy+d.y, d.w, d.h);
-      g.fillStyle='#ac7c00';
+      // GRAPHICS_IMPROVEMENT_29: keyless push blinks the keyhole white every 32 frames
+      const flash = state.mode==='play' && player.pushDoorSide===d.side && player.pushT>20 && (player.pushT%32)<6;
+      g.fillStyle = flash ? '#fcfcfc' : '#ac7c00';
       g.fillRect(ox+d.x+d.w/2-2, oy+d.y+d.h/2-3, 4, 6); // keyhole
       g.fillStyle='#f8b800'; g.fillRect(ox+d.x+1, oy+d.y+1, d.w-2, 2);
     } else { // shut
@@ -2018,6 +2187,27 @@ function drawSpriteAt(name, x, y, flip, palSwap){
   const o=s.outlined||0; // compensate outline padding: logical position unchanged
   ctx.drawImage(s, Math.round(x)-o, Math.round(y+PLAY_Y)-o);
 }
+// GRAPHICS_IMPROVEMENT_47: squash-and-stretch — draw a sprite scaled by (sx,sy)
+// anchored at its bottom-center (feet). dest dims round to whole pixels; at
+// sx=sy=1 this is pixel-identical to drawSpriteAt. Collision boxes untouched.
+function drawSpriteScaled(name, x, y, sx, sy, flip, palSwap){
+  const s=sprite(name, flip, palSwap);
+  const o=s.outlined||0;
+  const cw=s.width, ch=s.height;
+  const dw=Math.max(1,Math.round(cw*sx)), dh=Math.max(1,Math.round(ch*sy));
+  const bx=Math.round(x)-o, by=Math.round(y+PLAY_Y)-o;
+  const cxp=bx+cw/2, byp=by+ch;               // fixed feet-center anchor
+  ctx.drawImage(s, Math.round(cxp-dw/2), Math.round(byp-dh), dw, dh);
+}
+// GRAPHICS_IMPROVEMENT_47: gel/zol hop deform — launch stretch (first 3 hop
+// frames), mid-air neutral, landing squash (3 heavy + 2 settle), idle breath.
+function gelHopScale(e){
+  const hm=e.hopMax||14;
+  if (e.hop>0) return (e.hop>hm-3) ? [0.8,1.25] : [1,1];  // launch : mid-air
+  if (e.land>0) return e.land>2 ? [1.3,0.7] : [1.1,0.9];  // land heavy : settle
+  if (e.bt && e.bt%60===0) return [1.05,0.95];            // 1-frame jelly breath
+  return [1,1];
+}
 // GRAPHICS_IMPROVEMENT_13: elliptical drop shadow under airborne entities (draw before the sprite)
 function drawShadow(cx, groundY, w){
   w=Math.round(w);
@@ -2026,12 +2216,28 @@ function drawShadow(cx, groundY, w){
   ctx.fillRect(x, y, w, 1);
   if (w>12) ctx.fillRect(x+2, y+1, w-4, 1);
 }
+// GRAPHICS_IMPROVEMENT_29: wall-push dust puff — two 2px grey pixels rising 1px
+// every 4 frames, flickering off over the last 4 of its 12-frame life.
+function drawDust(f){
+  const age=f.t0-f.t;
+  if (age>=8 && (age&1)) return; // fade via flicker
+  const rise=Math.floor(age/4);
+  ctx.fillStyle='#787878';
+  const x=Math.round(f.x), y=Math.round(f.y+PLAY_Y)-rise;
+  ctx.fillRect(x, y, 2, 2);
+  ctx.fillRect(x, y-3, 2, 2);
+}
 function drawSword(){
   if (player.atk<=0) return;
   // 3-stage extension: 4px windup, 10px thrust, 13px full, retract to 8px on the last 2 frames
   const ext = player.atk>=11 ? 4 : player.atk>=7 ? 10 : player.atk>=3 ? 13 : 8;
   const px=player.x, py=player.y+PLAY_Y;
-  const blade='#bcbcbc', edge='#f8f8f8', hilt='#881400';
+  // GRAPHICS_IMPROVEMENT_39: beam-ready swings color-cycle the blade steel<->pale-cyan every 2 frames.
+  // Steel is nespal p10 #bcbcbc (nearest to spec c0c0d8); pale-cyan is nespal p31 #a4e4fc
+  // (nearest to spec c0e8ff). beamSwing latches at swing start so a mid-swing hit keeps the shimmer.
+  const shimmer = player.beamSwing;
+  const blade = (shimmer && (state.frame&2)) ? '#a4e4fc' : '#bcbcbc';
+  const edge='#f8f8f8', hilt='#881400';
   if (player.atk>=12){ // two-frame 45-degree windup arc from the hand before the blade snaps cardinal
     const a={up:[12,-2,2,-2],down:[8,13,2,2],left:[0,5,-2,-2],right:[14,5,2,-2]}[player.dir];
     ctx.fillStyle=blade;
@@ -2043,19 +2249,53 @@ function drawSword(){
     case 'up':
       ctx.fillStyle=blade; ctx.fillRect(px+9, py-ext+2, 3, ext-2); ctx.fillRect(px+10, py-ext, 1, 2);
       ctx.fillStyle=edge;  ctx.fillRect(px+9, py-ext+2, 1, ext-2);
+      if (shimmer){ ctx.fillRect(px+10, py-ext, 1, 1); } // extra white tip pixel
       ctx.fillStyle=hilt;  ctx.fillRect(px+7, py-2, 7, 3); break;
     case 'down':
       ctx.fillStyle=blade; ctx.fillRect(px+6, py+14, 3, ext-2); ctx.fillRect(px+7, py+12+ext, 1, 2);
       ctx.fillStyle=edge;  ctx.fillRect(px+6, py+14, 1, ext-2);
+      if (shimmer){ ctx.fillRect(px+7, py+13+ext, 1, 1); }
       ctx.fillStyle=hilt;  ctx.fillRect(px+4, py+13, 7, 3); break;
     case 'left':
       ctx.fillStyle=blade; ctx.fillRect(px-ext+2, py+7, ext-2, 3); ctx.fillRect(px-ext, py+8, 2, 1);
       ctx.fillStyle=edge;  ctx.fillRect(px-ext+2, py+7, ext-2, 1);
+      if (shimmer){ ctx.fillRect(px-ext, py+8, 1, 1); }
       ctx.fillStyle=hilt;  ctx.fillRect(px-2, py+5, 3, 7); break;
     case 'right':
       ctx.fillStyle=blade; ctx.fillRect(px+15, py+7, ext-2, 3); ctx.fillRect(px+13+ext, py+8, 2, 1);
       ctx.fillStyle=edge;  ctx.fillRect(px+15, py+7, ext-2, 1);
+      if (shimmer){ ctx.fillRect(px+14+ext, py+8, 1, 1); }
       ctx.fillStyle=hilt;  ctx.fillRect(px+14, py+5, 3, 7); break;
+  }
+}
+// GRAPHICS_IMPROVEMENT_39: idle glint + charge flash. Glint = 2 white pixels at the sword-hand
+// (per-facing, reusing the Improvement-2 blade-origin/hilt offsets) for 4 of every 48 frames while
+// beam-ready and not swinging. Charge flash (12f) fires the glint immediately + 3 rising white sparks.
+function swordHandPos(){
+  const px=player.x, py=player.y+PLAY_Y;
+  switch(player.dir){
+    case 'up':    return [px+9,  py+1];
+    case 'down':  return [px+6,  py+13];
+    case 'left':  return [px+1,  py+8];
+    default:      return [px+13, py+8]; // right
+  }
+}
+function drawSwordShimmer(){
+  if (state.mode!=='play') return;
+  const [hx,hy]=swordHandPos();
+  if (player.beamFlash>0){ // charge flash: immediate glint + 3 rising sparks
+    ctx.fillStyle='#fcfcfc';
+    ctx.fillRect(hx, hy, 2, 1);
+    const f=12-player.beamFlash; // 0..11
+    for(let i=0;i<3;i++){
+      if ((f+i)&1) continue; // sparkle flicker
+      ctx.fillRect(hx+(i-1)*3, hy-2-f-i*2, 1, 1);
+    }
+    return;
+  }
+  if (player.hp===player.maxhp && player.atk<=0 && (state.frame%48)<4){
+    ctx.fillStyle='#fcfcfc';
+    ctx.fillRect(hx, hy, 2, 1);
   }
 }
 function drawPlayer(){
@@ -2125,10 +2365,46 @@ function drawPlayer(){
     if (blink) name='link_blink';
     else if (frame2) name+='2';
   }
-  drawSpriteAt(name, player.x, player.y, flip, palSwap);
+  // GRAPHICS_IMPROVEMENT_29: lean 1px into a sustained push (visual only)
+  let lx=0, ly=0;
+  if (state.mode==='play' && player.pushT>20){ lx=player.pushOX; ly=player.pushOY; }
+  // GRAPHICS_IMPROVEMENT_38: knockback afterimage smear — 2 red ghosts of the
+  // current pose at 1/3 and 2/3 along the from->to yank, under the real sprite,
+  // shimmering (drawn only every other frame). Play only; never over the HUD
+  // (rendered inside the playfield before drawHUD). Ghosts never hit-detect.
+  if (state.mode==='play' && player.smear && player.smear.frames>0){
+    if ((player.smear.frames&1)===0){
+      const s=player.smear;
+      for (const t of [1/3, 2/3]){
+        drawSpriteAt(name, s.fromX+(player.x-s.fromX)*t+lx, s.fromY+(player.y-s.fromY)*t+ly, flip, 'hurtR');
+      }
+    }
+    player.smear.frames--;
+  }
+  drawSpriteAt(name, player.x+lx, player.y+ly, flip, palSwap);
   drawSword();
+  drawSwordShimmer(); // GRAPHICS_IMPROVEMENT_39: idle glint + charge flash
 }
 function drawEnemy(e){
+  // GRAPHICS_IMPROVEMENT_35: boss-intro treatment — black silhouette (0-20),
+  // then two white wake-flashes (20-28). Manhandla's shared body follows its
+  // heads through the swap. Plugin bosses with a custom draw() hook have no
+  // canvas to recolor: they draw normally through the silhouette phase.
+  if (state.bossIntro>=0 && state.bossIntro<28 && isBossType(e.type)){
+    const t=state.bossIntro;
+    const swap = (t>=20 && ((t-20)>>1)%2===0) ? 'hurtW' : 'silh';
+    if (e.type==='manhead'){
+      const first=enemies.find(x=>x.type==='manhead');
+      if (first===e) drawSpriteAt('manbody', e.grp.cx-8, e.grp.cy-8, false, swap);
+      drawSpriteAt('manhead', e.x, e.y, false, swap);
+    } else {
+      const def=ENEMY_DEFS[e.type];
+      if (def && def.draw) def.draw(e, GameAPI); // custom draw hook: can't palette-swap
+      else drawSpriteAt((def&&def.sprite)||e.type, e.x, e.y,
+                        e.type==='dodongo'&&e.dir==='right', swap);
+    }
+    return;
+  }
   // GRAPHICS_IMPROVEMENT_21: 3-phase materialization — shimmer column (0-8),
   // white-swap sprite (8-16), blink-in on alternate frames (16-24). Custom-draw
   // plugin enemies have no canvas to whiten: they hold the shimmer through 16.
@@ -2154,13 +2430,30 @@ function drawEnemy(e){
   const hs = hurt ? 'hurtW' : null; // white flash instead of invisibility
   switch(e.type){
     case 'keese': drawShadow(e.x+7, e.y+16, 10); drawSpriteAt(fl?'keese0':'keese1', e.x, e.y, false, hs); break;
-    case 'gel': if (e.hop>0) drawShadow(e.x+6, e.y+12, 8); drawSpriteAt('gel', e.x, e.y + (e.hop>0? -2:0), false, hs); break;
+    case 'gel': { if (e.hop>0) drawShadow(e.x+6, e.y+12, 8); const[gsx,gsy]=gelHopScale(e); drawSpriteScaled('gel', e.x, e.y + (e.hop>0? -2:0), gsx, gsy, false, hs); break; }
     case 'stalfos': drawSpriteAt('stalfos', e.x, e.y, fl, hs); break;
-    case 'goriya': drawSpriteAt('goriya', e.x, e.y, e.dir==='left', hs); break;
+    case 'goriya': {
+      drawSpriteAt('goriya', e.x, e.y, e.dir==='left', hs);
+      if (e.tele>0){ // GRAPHICS_IMPROVEMENT_40: boomerang glint rotating 90 deg / 4 frames in his hand
+        const hx = e.dir==='left'? e.x+4 : e.x+11;
+        ctx.save(); ctx.translate(Math.round(hx), Math.round(e.y+PLAY_Y+7));
+        ctx.rotate(Math.floor((16-e.tele)/4)*Math.PI/2);
+        ctx.drawImage(sprite('boomerang'), -3, -3); ctx.restore();
+      }
+      break;
+    }
     case 'wallmaster': if(e.phase==='crawl') drawSpriteAt('wallmaster', e.x, e.y, player.x<e.x, hs); break;
-    case 'aquamentus': drawSpriteAt('aquamentus', e.x, e.y, false, hs); break;
+    case 'aquamentus': {
+      drawSpriteAt('aquamentus', e.x, e.y, false, hs);
+      if (e.tele>0){ // GRAPHICS_IMPROVEMENT_40: 3 head pixels flicker yellow/white before the volley
+        ctx.fillStyle=(e.tele&1)?'#f8b800':'#fcfcfc';
+        const hx=Math.round(e.x+24), hy=Math.round(e.y+PLAY_Y+7);
+        ctx.fillRect(hx,hy,1,1); ctx.fillRect(hx+1,hy+2,1,1); ctx.fillRect(hx+2,hy,1,1);
+      }
+      break;
+    }
     case 'rope': drawSpriteAt('rope', e.x, e.y, e.dir==='left', hs); break;
-    case 'zol': if (e.hop>0) drawShadow(e.x+7, e.y+14, 10); drawSpriteAt('zol', e.x, e.y + (e.hop>0?-2:0), false, hs); break;
+    case 'zol': { if (e.hop>0) drawShadow(e.x+7, e.y+14, 10); const[zsx,zsy]=gelHopScale(e); drawSpriteScaled('zol', e.x, e.y + (e.hop>0?-2:0), zsx, zsy, false, hs); break; }
     case 'darknut': drawSpriteAt('darknut', e.x, e.y, e.dir==='left', hs); break;
     case 'bubble': drawSpriteAt('bubble', e.x, e.y, (state.frame>>2)%2===0, hs); break;
     case 'dodongo': drawSpriteAt('dodongo', e.x, e.y, e.dir==='right', hs); break;
@@ -2202,6 +2495,20 @@ function drawBeamSplit(f){ // beam wall impact: two 3px chevrons fly perpendicul
     ctx.fillRect(cx-px*sgn+f.ux, cy-py*sgn+f.uy, 1, 1);
     ctx.fillRect(cx-px*sgn-f.ux, cy-py*sgn-f.uy, 1, 1);
   }
+}
+// GRAPHICS_IMPROVEMENT_48: impact-spark renderers
+function drawEmberSplash(f){ // fireball dies inward — 4 embers in an X collapsing to center
+  const r=f.t*1.3; // t 6->1: radius shrinks toward the center each frame
+  ctx.fillStyle=(f.t&1)?'#f83800':'#e45c10';
+  const cx=f.x, cy=PLAY_Y+f.y;
+  for(const [dx,dy] of [[1,1],[-1,1],[1,-1],[-1,-1]])
+    ctx.fillRect(Math.round(cx+dx*r*0.707), Math.round(cy+dy*r*0.707), 1, 1);
+}
+function drawWallTap(f){ // boomerang wall-bounce — 2 grey spark pixels where it turns back
+  const age=6-f.t;
+  ctx.fillStyle=(f.t>3)?'#bcbcbc':'#7c7c7c';
+  ctx.fillRect(Math.round(f.x-1-age*0.5), Math.round(PLAY_Y+f.y-age), 1, 1);
+  ctx.fillRect(Math.round(f.x+1+age*0.5), Math.round(PLAY_Y+f.y-1-age*0.6), 1, 1);
 }
 function drawProjectile(p){
   const y=p.y+PLAY_Y;
@@ -2260,6 +2567,99 @@ function drawOldManRoom(){
   drawSpriteAt('flame', 9.5*TILE, 3.2*TILE+(fl?1:0));
   const lines = R[state.room].text || [];
   lines.forEach((ln,i)=> drawText(ctx, ln, 128, PLAY_Y+(6.6+0.7*i)*TILE-7, '#f8f8f8', 1, 'center'));
+}
+
+// GRAPHICS_IMPROVEMENT_28: dark dungeon rooms (room property dark:true).
+// Offscreen mask: black at 88% over the playfield, with destination-out holes
+// punched for Link's light, torch flames, and glowing projectiles. Holes are
+// banded in 3 hard steps (fully clear core, 60% mid ring, 30% outer ring) so
+// the edge reads like hardware, not a smooth gradient. The 12% bleed-through
+// keeps enemies beyond the light barely readable — deliberate.
+const darkMaskC=document.createElement('canvas');
+darkMaskC.width=COLS*TILE; darkMaskC.height=ROWS*TILE; // 256x176
+const darkMaskG=darkMaskC.getContext('2d');
+function punchLightHole(g,cx,cy,r,band){
+  // three destination-out passes at decreasing radius; alphas compound
+  // multiplicatively: 0.3 outer, 0.3+0.7*(3/7)=0.6 mid, 1.0 inner.
+  band = band===undefined ? 8 : band;
+  g.globalAlpha=0.3;
+  g.beginPath(); g.arc(cx,cy,r,0,7); g.fill();
+  if (r>band){ g.globalAlpha=3/7;
+    g.beginPath(); g.arc(cx,cy,r-band,0,7); g.fill(); }
+  if (r>2*band){ g.globalAlpha=1;
+    g.beginPath(); g.arc(cx,cy,r-2*band,0,7); g.fill(); }
+  g.globalAlpha=1;
+}
+function drawDarkOverlay(key, ox, oy, linkX, linkY){
+  const room=R[key];
+  if (!room || !room.dark) return;
+  // a live bomb blast lights the whole room for its 22-frame effect
+  if (effects.some(f=>f.type==='boom' && !(f.delay>0))) return;
+  const g=darkMaskG;
+  g.globalCompositeOperation='source-over'; g.globalAlpha=1;
+  g.clearRect(0,0,darkMaskC.width,darkMaskC.height);
+  g.fillStyle='rgba(0,0,0,0.88)';
+  g.fillRect(0,0,darkMaskC.width,darkMaskC.height);
+  g.fillStyle='#000'; // holes need an opaque brush; alpha is set per pass
+  g.globalCompositeOperation='destination-out';
+  punchLightHole(g, linkX+8, linkY+8, 52);              // Link's lantern radius
+  if (room.tmpl==='oldman'){                            // the old man's flanking flames
+    punchLightHole(g, 5.5*TILE+8, 3.2*TILE+8, 20);
+    punchLightHole(g, 9.5*TILE+8, 3.2*TILE+8, 20);
+  }
+  if (room.tmpl==='oldman' || room.tmpl==='boss'){      // corner wall torches (renderRoomBG)
+    for(const [tx,ty] of [[2,2],[13,2],[2,8],[13,8]])
+      punchLightHole(g, tx*TILE+8, ty*TILE+10, 20);
+  }
+  // projectiles glow: live beams and fireballs punch tiny transient holes
+  if (key===state.room && state.mode!=='scroll'){
+    for(const p of projectiles)
+      if (p.type==='beam' || p.type==='fireball')
+        punchLightHole(g, p.x+p.w/2, p.y+p.h/2, 8, 3);
+  }
+  g.globalCompositeOperation='source-over';
+  ctx.drawImage(darkMaskC, ox, oy);
+}
+
+// GRAPHICS_IMPROVEMENT_34: old-man room glow lighting. Hint rooms get a mild
+// 25% ambient dim — reusing the Improvement-28 mask canvas at low intensity —
+// with big soft banded holes punched around the two flanking flames, small
+// holes on the four baked corner torches, and a static 12px hole centered on
+// the sage so he never reads as lurking in shadow. Warm stepped rings (rgba
+// overlays are palcheck-exempt) are then ADDED over the dim as light pools,
+// pulsing +1px on the odd phases of the existing flame flicker. Drawn after
+// the background, before doors/items/sprites/text — those stay full-bright.
+// Basement item rooms are excluded: they are a side-view cellar with their
+// own renderer and no flames to motivate a dim. Skipped for dark:true rooms
+// (Improvement 28 owns those) and during bomb booms, matching the dark rule.
+const OM_FLAMES=[[5.5*TILE+8, 3.2*TILE+8],[9.5*TILE+8, 3.2*TILE+8]];
+function drawOldManGlow(key, ox, oy){
+  const room=R[key];
+  if (!room || room.tmpl!=='oldman' || room.dark) return;
+  if (effects.some(f=>f.type==='boom' && !(f.delay>0))) return;
+  const g=darkMaskG;
+  g.globalCompositeOperation='source-over'; g.globalAlpha=1;
+  g.clearRect(0,0,darkMaskC.width,darkMaskC.height);
+  g.fillStyle='rgba(0,0,0,0.25)';
+  g.fillRect(0,0,darkMaskC.width,darkMaskC.height);
+  g.fillStyle='#000'; // holes need an opaque brush; alpha is set per pass
+  g.globalCompositeOperation='destination-out';
+  for(const [fx,fy] of OM_FLAMES) punchLightHole(g, fx, fy, 40, 14); // big soft flame pools
+  punchLightHole(g, 7.5*TILE+8, 3.2*TILE+8, 12, 5); // sage's implied glow, static
+  for(const [tx,ty] of [[2,2],[13,2],[2,8],[13,8]]) // baked corner torches stay lit
+    punchLightHole(g, tx*TILE+8, ty*TILE+10, 14, 6);
+  g.globalCompositeOperation='source-over';
+  ctx.drawImage(darkMaskC, ox, oy);
+  // warm banded rings over the dim, under sprites; largest first so alphas stack
+  const pulse=(state.frame>>3)%2; // +1px on the flicker's odd phase
+  for(const [fx,fy] of OM_FLAMES){
+    for(const [r,a] of [[14,0.10],[10,0.14],[6,0.20]]){
+      ctx.fillStyle='rgba(248,184,80,'+a+')';
+      ctx.beginPath(); ctx.arc(ox+fx, oy+fy, r+pulse, 0, 7); ctx.fill();
+    }
+  }
+  ctx.fillStyle='rgba(248,184,80,0.10)'; // the sage's static third glow
+  ctx.beginPath(); ctx.arc(ox+7.5*TILE+8, oy+3.2*TILE+8, 12, 0, 7); ctx.fill();
 }
 
 // ---------------- bitmap text (original 5x7 pixel font) ----------------
@@ -2368,12 +2768,20 @@ function drawHUD(){
   // minimap (grey backing + raised-panel bezel)
   ctx.fillStyle='#000000'; ctx.fillRect(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, 6*MCW+4, 6*MCH+4);
   bezel(MAP_ORIGIN.x-2, MAP_ORIGIN.y-2, 6*MCW+4, 6*MCH+4);
+  if (!LS.reveal) LS.reveal={}; // GRAPHICS_IMPROVEMENT_43 (old saves lack it)
   for(let r=0;r<6;r++)for(let c=0;c<6;c++){
     const k=c+','+r; if(!R[k]) continue;
     if ((R[k].secretN||R[k].secretE) && !LS.visited.has(k)) continue; // secrets stay off the map
     const show = LS.hasMap || LS.visited.has(k);
     if (!show) continue;
-    ctx.fillStyle = LS.visited.has(k) ? '#6888fc' : '#4428bc';
+    // GRAPHICS_IMPROVEMENT_43: new-cell reveal ping — 8f white, 8f bright blue, then settle.
+    // (spec's bright blue 5c8cff snaps to NES p22 #6888fc, the settled visited color; use the
+    //  next brighter blue p31 #a4e4fc so the flash reads as a distinct phase.)
+    if (!(k in LS.reveal)) LS.reveal[k]=state.frame;
+    const age = state.frame - LS.reveal[k];
+    if (age<0) continue; // staggered map sweep: cell hasn't ticked in yet
+    const base = LS.visited.has(k) ? '#6888fc' : '#4428bc';
+    ctx.fillStyle = age<8 ? '#f8f8f8' : age<16 ? '#a4e4fc' : base;
     ctx.fillRect(MAP_ORIGIN.x+c*MCW, MAP_ORIGIN.y+r*MCH, MCW-1, MCH-1);
   }
   // compass: triforce room blinks red
@@ -2381,6 +2789,14 @@ function drawHUD(){
     const [tc,tr]=L.triforceRoom.split(',').map(Number);
     ctx.fillStyle='#f83800';
     ctx.fillRect(MAP_ORIGIN.x+tc*MCW+2, MAP_ORIGIN.y+tr*MCH+1, 3, 3);
+  }
+  // GRAPHICS_IMPROVEMENT_43: 1-frame white ring flash around the triforce dot every 64f
+  if (LS.hasCompass && state.frame%64===0){
+    const [tc,tr]=L.triforceRoom.split(',').map(Number);
+    const rx=MAP_ORIGIN.x+tc*MCW+1, ry=MAP_ORIGIN.y+tr*MCH;
+    ctx.fillStyle='#fcfcfc';
+    ctx.fillRect(rx,ry,5,1); ctx.fillRect(rx,ry+4,5,1);
+    ctx.fillRect(rx,ry,1,5); ctx.fillRect(rx+4,ry,1,5);
   }
   // current room blinking green
   if (state.room!=='basement'){
@@ -2543,17 +2959,91 @@ function drawDead(){
   drawText(ctx, 'YOU HAVE FALLEN', 128, 106, '#f8f8f8', 2, 'center');
   drawText(ctx, 'PRESS ENTER TO TRY AGAIN', 128, 133, '#f8f8f8', 1, 'center');
 }
+// GRAPHICS_IMPROVEMENT_46: ambient level-clear fireworks. Every 40-70 frames a white
+// pixel rocket rises 3px/frame with a slight drift and bursts in the upper half:
+// 8 sparks on the compass directions, 2px pixels stepping 2px/frame for 12 frames,
+// ring color cycling gold -> white -> red by age. Max 2 in flight; drawn under the text.
+let fw=null;
+const FW_DIRS=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+function drawFireworks(){
+  fw = fw || {t:0,next:50,rockets:[],bursts:[]};
+  fw.t++;
+  if (--fw.next<=0){
+    if (fw.rockets.length+fw.bursts.length<2)
+      fw.rockets.push({x:30+Math.random()*196, y:236, dx:Math.random()<0.5?-1:1, by:24+Math.random()*66});
+    fw.next = 40+Math.floor(Math.random()*31);
+  }
+  ctx.fillStyle='#fcfcfc';
+  for (const r of fw.rockets){
+    r.y-=3; if (fw.t%2===0) r.x+=r.dx; // rise with lateral drift
+    if (r.y<=r.by){ fw.bursts.push({x:r.x,y:r.by,age:0}); r.dead=true; }
+    else ctx.fillRect(Math.round(r.x), Math.round(r.y), 1, 1);
+  }
+  for (const b of fw.bursts){
+    ctx.fillStyle = b.age<4 ? '#f8b800' : b.age<8 ? '#fcfcfc' : '#f83800';
+    for (const [dx,dy] of FW_DIRS)
+      ctx.fillRect(Math.round(b.x+dx*b.age*2), Math.round(b.y+dy*b.age*2), 2, 2);
+    b.age++;
+  }
+  fw.rockets = fw.rockets.filter(r=>!r.dead);
+  fw.bursts = fw.bursts.filter(b=>b.age<12);
+}
 function drawLevelClear(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
-  ctx.drawImage(sprite('triforce'), 120, 56);
+  drawFireworks();
+  // slow gold<->white palette pulse on the fragment (8 frames per phase)
+  ctx.drawImage(sprite('triforce', false, Math.floor(fw.t/8)%2 ? 'triWhite' : null), 120, 56);
   const hl='LEVEL '+LVL+' - THE '+L.name+' - CLEAR!', hs=hl.length*12<=248?2:1;
   drawText(ctx, hl, 128, 100-7*hs, '#f8b800', hs, 'center');
   drawText(ctx, 'A FRAGMENT OF THE TRIFORCE IS YOURS.', 128, 115, '#f8f8f8', 1, 'center');
   drawText(ctx, 'PRESS ENTER FOR LEVEL '+(LVL+1), 128, 153, (state.frame>>4)%2===0?'#f8f8f8':'#787878', 1, 'center');
   ctx.drawImage(sprite('link_down'), 120, 178);
 }
+// GRAPHICS_IMPROVEMENT_36: win-screen triforce assembly, driven by state.winT.
+// 0-40 fragments fly in from the screen edges on straight stepped paths; 40-60 they
+// snap into their slots with staggered 4-frame white flashes; 60-90 the assembled
+// figure pulses white<->gold twice; 90+ the original screen (breathing triforce,
+// sparkles, text) renders exactly as before. Enter before 90 jumps to 90.
+// Fragments are the existing 16x8 triforce sprite drawn at half size (8x4); the
+// assembled figure is procedural — those same half-size pieces parked in row-based
+// slots of one large triangle (no new sprite). Layout rule: upward-triangle slots
+// fill rows top-down (row r holds up to r+1 slots), a partial last row is centered;
+// N=3 yields the classic 1-over-2 triforce.
+function winFragCount(){ // completed levels: boss slain (triforce room sits past the boss)
+  let n=0; for(const k of Object.keys(state.lvls)) if (state.lvls[k].bossDead) n++;
+  return Math.max(3, Math.min(9, n));
+}
+function winSlots(n){
+  const rows=[]; let left=n;
+  for(let r=0; left>0; r++){ const c=Math.min(r+1,left); rows.push(c); left-=c; }
+  const topY=76-rows.length*2, slots=[]; // figure centered on (128,76), the breathing spot
+  for(let r=0;r<rows.length;r++)
+    for(let j=0;j<rows[r];j++) slots.push([128-rows[r]*4+j*8, topY+r*4]);
+  return slots;
+}
+function winWhiteTri(x,y){ // 8x4 stepped white triangle, same silhouette as the half-size sprite
+  ctx.fillStyle='#fcfcfc';
+  for(let r=0;r<4;r++) ctx.fillRect(x+3-r, y+r, (r+1)*2, 1);
+}
+function drawWinAssembly(wt){
+  const n=winFragCount(), slots=winSlots(n), spr=sprite('triforce');
+  const pulseWhite = wt>=60 && wt<88 && Math.floor((wt-60)/7)%2===0; // two white<->gold cycles
+  for(let i=0;i<n;i++){
+    const [sx,sy]=slots[i];
+    const land=40+Math.round(i*16/(n-1)); // staggered landings, 40..56
+    if (wt>=land){ // parked in its slot
+      if (wt<land+4 || pulseWhite) winWhiteTri(sx,sy); // landing flash / assembly pulse
+      else ctx.drawImage(spr, sx, sy, 8, 4);
+    } else if (wt>=land-40){ // inbound: straight path, stepped on a 2px grid
+      const st=[[-10, 40+(i*57)%150],[258, 40+(i*83)%150],[24+(i*71)%208,-6],[24+(i*97)%208,236]][i%4];
+      const p=(wt-(land-40))/40;
+      ctx.drawImage(spr, st[0]+Math.round((sx-st[0])*p/2)*2, st[1]+Math.round((sy-st[1])*p/2)*2, 8, 4);
+    }
+  }
+}
 function drawWin(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);
+  if (state.winT<90){ drawWinAssembly(state.winT); return; }
   const t=state.frame;
   ctx.save(); ctx.translate(128,80);
   const s=1.5+Math.sin(t*0.05)*0.15;
@@ -2589,6 +3079,38 @@ function drawDeathBurst(f){
       ctx.fillRect(cx+cs[i][0]*r+j[i*2]*k-1, cy+cs[i][1]*r+j[i*2+1]*k-1, 2, 2);
   }
 }
+// ---------------- boss intro (GRAPHICS_IMPROVEMENT_35) ----------------
+// ~90-frame theater on first boss-room entry: 0-20 black silhouette, 20-28
+// wake flashes (white swap twice), 28-70 normal boss + name banner slid in,
+// 70-90 banner slides out + shake. Gameplay frozen exactly like itemget.
+let biAtkLatch=false; // attack-key edge detector for the skip (frame >30)
+function bossIntroName(){
+  if (L.bossName) return String(L.bossName).toUpperCase();
+  const room=R[L.bossRoom];
+  const t=((room&&room.enemies)||[]).find(t=>isBossType(t)||t==='manhandla');
+  return t ? t.toUpperCase() : 'BOSS'; // 'manhandla' spawns manhead parts — name from the room list
+}
+function updateBossIntro(){
+  const a=held.attack();
+  if (state.bossIntro>30 && a && !biAtkLatch) state.bossIntro=90; // veteran skip
+  else state.bossIntro++;
+  biAtkLatch=a;
+  if (state.bossIntro===70) shake(8,1); // the beast plants its feet
+  if (state.bossIntro>=90){
+    state.bossIntro=-1;
+    player._atkHeld=held.attack(); // the skip press must not also swing the sword
+  }
+}
+function drawBossIntroBanner(){
+  const t=state.bossIntro;
+  if (t<28) return;
+  const p = t<70 ? Math.min(1,(t-28)/8) : Math.max(0,1-(t-70)/8); // slide in 8f / out 8f
+  if (p<=0) return;
+  const y=232-Math.round(14*p); // dark bar rises from the playfield's bottom edge
+  ctx.fillStyle='#000000'; ctx.fillRect(0,y,256,14);
+  ctx.fillStyle='#f8b800'; ctx.fillRect(0,y,256,1); ctx.fillRect(0,y+13,256,1);
+  drawText(ctx, bossIntroName(), 128, y+4, '#f8f8f8', 1, 'center');
+}
 // ---------------- main loop ----------------
 function frame(){
   state.frame++;
@@ -2598,6 +3120,8 @@ function frame(){
     if (++state.itemT>=90){
       const t=state.itemGet; state.itemGet=null;
       state.mode = t==='triforce' ? (LVL<maxLvl() ? 'levelclear' : 'win') : 'play';
+      if (state.mode==='win') state.winT=0; // GRAPHICS_IMPROVEMENT_36: start the assembly clock
+      if (state.mode==='levelclear') fw={t:0,next:50,rockets:[],bursts:[]}; // GRAPHICS_IMPROVEMENT_46: fireworks clock
     }
   }
   if (state.mode==='title'){ drawTitle(); requestAnimationFrame(frame); return; }
@@ -2605,10 +3129,12 @@ function frame(){
   if (state.mode==='register'){ drawRegister(); requestAnimationFrame(frame); return; }
   if (state.mode==='eliminate'){ drawEliminate(); requestAnimationFrame(frame); return; }
   if (state.mode==='levelclear'){ drawLevelClear(); requestAnimationFrame(frame); return; }
-  if (state.mode==='win'){ drawWin(); requestAnimationFrame(frame); return; }
+  if (state.mode==='win'){ drawWin(); state.winT++; requestAnimationFrame(frame); return; }
 
   if (state.mode==='play'){
-    if (stopT>0){ stopT--; } // hit-stop: freeze all updates, still draw the held frame
+    if (state.bossIntro>=0){ updateBossIntro(); } // GRAPHICS_IMPROVEMENT_35: intro freeze, itemget-style
+    else if (stopT>0){ stopT--; } // hit-stop: freeze all updates, still draw the held frame
+    else if (settleT>0){ settleT--; } // GRAPHICS_IMPROVEMENT_37: landing settle — arrived room held, control gated
     else {
       updatePlayer();
       if (state.mode==='play'){ // player update may trigger scroll/death
@@ -2633,20 +3159,35 @@ function frame(){
   ctx.save(); ctx.translate(shX, shY);
   const bgPhase=(state.frame>>4)%2; // two-phase ambient background animation
   if (state.mode==='scroll' && scroll){
-    const D=32, p=scroll.t/D;
+    const D=32, p=scrollEase(scroll.t,D); // GRAPHICS_IMPROVEMENT_37: eased (smoothstep) pan
     const dx = scroll.side==='W'?1:scroll.side==='E'?-1:0;
     const dy = scroll.side==='N'?1:scroll.side==='S'?-1:0;
     const ox = Math.round(dx*p*COLS*TILE), oy=Math.round(dy*p*ROWS*TILE);
     ctx.drawImage(roomBG(scroll.from, bgPhase), ox, PLAY_Y+oy);
     ctx.drawImage(roomBG(scroll.to, bgPhase), ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+    // GRAPHICS_IMPROVEMENT_34: old-man rooms scroll in already moody, one
+    // glow pass per room aligned to its offset (mirrors the dark-room rule)
+    drawOldManGlow(scroll.from, ox, PLAY_Y+oy);
+    drawOldManGlow(scroll.to, ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
     drawDoors(ctx, scroll.from, ox, PLAY_Y+oy);
     drawDoors(ctx, scroll.to, ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE);
+    drawScrollPlayer(scroll, p); // GRAPHICS_IMPROVEMENT_37: Link strides across the seam
+    // GRAPHICS_IMPROVEMENT_28: dark rooms scroll in dark — one mask per room,
+    // aligned to that room's offset. Link's coords are from-room-local; add the
+    // room span to express the same screen point in to-room-local coordinates.
+    drawDarkOverlay(scroll.from, ox, PLAY_Y+oy, player.x, player.y);
+    drawDarkOverlay(scroll.to, ox-dx*COLS*TILE, PLAY_Y+oy-dy*ROWS*TILE,
+                    player.x+dx*COLS*TILE, player.y+dy*ROWS*TILE);
   } else if (state.mode==='dying' && state.deathT<20 && (state.deathT>>1)%2===1){
     ctx.fillStyle='#881400'; ctx.fillRect(0,PLAY_Y,256,176); // death flash: solid dark-red frame
   } else {
     ctx.drawImage(roomBG(state.room, bgPhase), 0, PLAY_Y);
+    // GRAPHICS_IMPROVEMENT_34: old-man ambient dim + warm flame pools sit on
+    // the background only — doors, items, sprites and hint text draw above.
+    drawOldManGlow(state.room, 0, PLAY_Y);
     drawDoors(ctx, state.room, 0, PLAY_Y);
     if (R[state.room].tmpl==='oldman') drawOldManRoom();
+    for(const f of effects) if (f.type==='dust') drawDust(f); // GI_29: dust sits under actors
     for(const it of floorItems) drawItem(it);
     if (!(state.mode==='dying' && state.deathT>=20)){ // Link dies alone: actors vanish after the flash
       for(const e of enemies) drawEnemy(e);
@@ -2670,6 +3211,7 @@ function frame(){
     }
     for(const f of effects){
       if (f.delay>0) continue; // staggered boss effects not started yet
+      if (f.type==='dust') continue; // GI_29: drawn under actors above
       if (f.type==='flash'){ // enemy sprite drawn solid-white for the killing frame
         const o=f.img.outlined||0;
         ctx.drawImage(f.img, Math.round(f.x)-o, Math.round(f.y+PLAY_Y)-o);
@@ -2693,6 +3235,8 @@ function frame(){
       }
       if (f.type==='burst'){ drawDeathBurst(f); continue; }
       if (f.type==='beamsplit'){ drawBeamSplit(f); continue; }
+      if (f.type==='embersplash'){ drawEmberSplash(f); continue; }   // GRAPHICS_IMPROVEMENT_48
+      if (f.type==='wtap'){ drawWallTap(f); continue; }              // GRAPHICS_IMPROVEMENT_48
       if (f.type==='spark'){ // lingering boss spark drifting outward
         const age=30-f.t;
         ctx.fillStyle = f.t>20 ? '#f8f8f8' : f.t>10 ? '#f8b800' : '#787878';
@@ -2715,6 +3259,11 @@ function frame(){
       ctx.fillRect(f.x+8+r/2, PLAY_Y+f.y+8+r/2, 2, 2);
     }
     drawPlayer();
+    // GRAPHICS_IMPROVEMENT_28: darkness mask over the playfield (inside the
+    // shake transform, before the HUD). No-op unless the room has dark:true.
+    drawDarkOverlay(state.room, 0, PLAY_Y, player.x, player.y);
+    // GRAPHICS_IMPROVEMENT_35: boss name banner over everything in the playfield
+    if (state.mode==='play' && state.bossIntro>=0) drawBossIntroBanner();
   }
   ctx.restore(); // end screen-shake translate
   // GRAPHICS_IMPROVEMENT_25: low-health alarm — 4px dark-red tinge framing the playfield,
@@ -2725,6 +3274,9 @@ function frame(){
     ctx.fillRect(0,PLAY_Y,256,4); ctx.fillRect(0,228,256,4);
     ctx.fillRect(0,PLAY_Y+4,4,168); ctx.fillRect(252,PLAY_Y+4,4,168);
   }
+  // GRAPHICS_IMPROVEMENT_38: wallmaster-grab dark-teal flash over the playfield only
+  // (under the HUD, 2 frames). #004058 is a valid NES 2C02 entry (nespal p0C).
+  if (grabFlash>0){ grabFlash--; ctx.fillStyle='#004058'; ctx.fillRect(0,PLAY_Y,256,232-PLAY_Y); }
   drawHUD();
   if (state.mode==='dying' && state.deathT>100){ // alpha ramp to black under the poof
     ctx.fillStyle='rgba(0,0,0,'+Math.min(1,(state.deathT-100)/40)+')';
