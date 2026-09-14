@@ -76,6 +76,16 @@ for (const [c,r,n] of need) {
   const s = ROWS_D[r] && ROWS_D[r][c];
   if (!s || s.dungeon !== n) errs.push('dungeon ' + n + ' missing at (' + c + ',' + r + ')');
 }
+// every dungeon mouth must lead to a labyrinth registered through levels/api.js
+// (the same level files index.html and dungeon3d.html load)
+try {
+  const api = require(path.join(__dirname, '..', 'levels', 'api.js'));
+  global.GameAPI = api;
+  for (let n = 1; n <= 9; n++) require(path.join(__dirname, '..', 'levels', 'level' + n + '.js'));
+  for (let sr = 0; sr < 8; sr++) for (const s of (ROWS_D[sr] || []))
+    if (s && s.dungeon && !api.registry.levels[s.dungeon])
+      errs.push('dungeon mouth ' + s.dungeon + ' has no registered level in levels/');
+} catch (e) { errs.push('levels/: ' + e.message); }
 if (!(ROWS_D[7] && ROWS_D[7][7] && ROWS_D[7][7].start)) errs.push('start screen (7,7) not marked');
 // tiles + enemies presence
 for (const c of LEGAL) if (!(window.OW_TILES||{})[c]) errs.push('OW_TILES missing "' + c + '"');

@@ -22,27 +22,11 @@
   <a href="index.html">&larr; play the 2D game</a> &nbsp;·&nbsp;
   <a href="overworld.html">overworld</a>
 </div>
-<script>
-// GameAPI shim: lets the 2D game's level plugins (levels 4-9) register their
-// layouts, sprites, and item/enemy metadata here without running their AI.
-window.PLUGIN={levels:{},sprites:{},enemies:{},items:{}};
-window.GameAPI=(function(){
-  const noop=()=>{}; const noopObj=new Proxy({},{get:()=>noop,set:()=>true});
-  return {
-    TILE:16, COLS:16, ROWS:11, PLAY_Y:56, PAL:{},
-    DIRV:{up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]},
-    randDir:()=>'up', rectSolid:()=>false, overlap:()=>false,
-    sfx:noopObj, beep:noop, toast:noop, drawSpriteAt:noop, sprite:noop,
-    hurtPlayer:noop, hurtEnemy:noop, placeItem:noop, fireball:noop,
-    ctx:noopObj, player:{}, enemies:[], projectiles:[], floorItems:[],
-    state:{frame:0}, LS:{}, LVL:0, keys:{},
-    registerLevel:(n,def)=>{ window.PLUGIN.levels[n]=def; },
-    registerSprites:(o)=>{ Object.assign(window.PLUGIN.sprites,o); },
-    registerEnemy:(t,d)=>{ window.PLUGIN.enemies[t]=d; },
-    registerItem:(t,d)=>{ window.PLUGIN.items[t]=d; },
-  };
-})();
-</script>
+<!-- the shared level registry, then all nine labyrinths (levels/API.md) -->
+<script src="levels/api.js"></script>
+<script src="levels/level1.js"></script>
+<script src="levels/level2.js"></script>
+<script src="levels/level3.js"></script>
 <script src="levels/level4.js"></script>
 <script src="levels/level5.js"></script>
 <script src="levels/level6.js"></script>
@@ -114,7 +98,7 @@ key:["......yyy.......",".....y...y......",".....y...y......","......yyy......."
 map:["....pppppppp....","....p......p....","....p.bbbb.p....","....p....b.p....","....p.bb.b.p....","....p..b.b.p....","....p..bbb.p....","....p......p....","....pppppppp...."],
 compass:[".......rr.......","......rrrr......",".....rryyrr.....","...rrryyyyrrr...",".....rryyrr.....","......rrrr......",".......rr......."],
 boomerang:["....hh..........","....hhh.........",".....hhh........","......hhh.......",".......hhh......","........hhh.....",".........hh....."],
-boomerang_m:["....bb..........","....bbb.........",".....bbb........","......bbb.......",".......bbb......","........bbb.....",".........bb....."],
+magboomerang:["....bb..........","....bbb.........",".....bbb........","......bbb.......",".......bbb......","........bbb.....",".........bb....."],
 bow:["......hh........",".....h..hw......","....h....w......","....h....w......","....h....w......",".....h..hw......","......hh........"],
 triforce:[".......yy.......","......yyyy......",".....yyyyyy.....","....yyyyyyyy....","...yyyyyyyyyy...","..yyyyyyyyyyyy..",".yyyyyyyyyyyyyy.","yyyyyyyyyyyyyyyy"],
 rope:["................","................","....oooo........","...okoooo.......","...oooooo.......","...ooo..oooooo..","....oooooooooo..",".........oo.oo.."],
@@ -130,66 +114,14 @@ dodongo:["........dddddddddd......",".....dddddddddddddd.....","...dddkddddddddd
 aquamentus:["..............dddd..yy..........",".............ddddddyy...........","............dddddddy............","...........ddkdddddd............","..........ddddddddddd...........",".....rrr.ddddddddddddd..........","......r.dddddddddddddddd........",".......ddddddddddddddddddd......","......ddyyddddddddddddddddd.....",".....ddyyyydddddddddddddddd.....","....ddyyyyyddddddddddddddddd....","....ddyyyyyddddddddddddddddd....",".....ddyyyddddddddddddddddd.....","......ddddddddddddddddddddd.....",".......ddddddddddddddddddd......","........dddddddddddddddd........",".........dddd......dddd.........","........ddddd......ddddd........","........ddd..........ddd........"],
 };
 
-// ---------------- dungeon layouts (identical to index.html) ----------------
-const LEVELS = {
- 1: { name:'EAGLE', entrance:'3,5', bossRoom:'3,1', triforceRoom:'3,0', stairsRoom:'5,3',
-  rooms:{
-   '3,5':{tmpl:'plain', enemies:[]},
-   '2,5':{tmpl:'blocks', enemies:['keese','keese','keese'], drop:'key'},
-   '4,5':{tmpl:'blocks', enemies:['gel','gel','gel','gel','gel'], drop:'key'},
-   '3,4':{tmpl:'plain',  enemies:['gel','gel','gel'], lockN:true},
-   '2,4':{tmpl:'blocks', enemies:['stalfos','stalfos','stalfos'], item:'map'},
-   '0,3':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
-   '0,4':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key', secretN:true},
-   '1,3':{tmpl:'plain',  enemies:['stalfos','stalfos'], item:'compass'},
-   '2,3':{tmpl:'blocks', enemies:['stalfos','stalfos','stalfos']},
-   '3,3':{tmpl:'oldman', enemies:[], lockN:true, text:['THE BOW WAITS BELOW','THE EASTERN WING.']},
-   '4,3':{tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang'},
-   '5,3':{tmpl:'stairs', enemies:['keese','keese','wallmaster']},
-   '3,2':{tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true},
-   '3,1':{tmpl:'boss',   enemies:['aquamentus']},
-   '3,0':{tmpl:'plain',  enemies:[], item:'triforce'},
-   'basement':{tmpl:'basement', enemies:[], item:'bow'},
-  }},
- 2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null,
-  rooms:{
-   '2,5':{tmpl:'plain',  enemies:[]},
-   '1,5':{tmpl:'blocks', enemies:['rope','rope','rope'], drop:'key'},
-   '0,5':{tmpl:'plain',  enemies:['rope','rope','rope'], item:'map', secretE:true},
-   '2,4':{tmpl:'plain',  enemies:['gel','gel','gel','gel'], lockN:true},
-   '1,4':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
-   '2,3':{tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang_m', lockN:true},
-   '1,3':{tmpl:'plain',  enemies:['rope','rope','rope','rope'], drop:'bombs'},
-   '2,2':{tmpl:'oldman', enemies:[], lockN:true, text:['THE BEAST BELOW THE MOON','FEARS A MIGHTY BLAST.']},
-   '1,2':{tmpl:'blocks', enemies:['goriya','goriya','rope'], drop:'key'},
-   '2,1':{tmpl:'boss',   enemies:['dodongo']},
-   '2,0':{tmpl:'plain',  enemies:[], item:'triforce'},
-  }},
- 3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3',
-  rooms:{
-   '3,5':{tmpl:'plain',  enemies:[]},
-   '2,5':{tmpl:'blocks', enemies:['zol','zol','zol','zol'], drop:'key'},
-   '3,4':{tmpl:'plain',  enemies:['keese','keese','keese','keese','keese'], lockN:true},
-   '3,3':{tmpl:'oldman', enemies:[], text:['FOUR HEADS HAS THE FLOWER.','CUT EVERY ONE.']},
-   '2,3':{tmpl:'stairs', enemies:['darknut','darknut']},
-   '1,3':{tmpl:'blocks', enemies:['darknut','darknut','darknut'], drop:'key', lockN:true},
-   '1,2':{tmpl:'plain',  enemies:['gel','gel','bubble'], drop:'bombs'},
-   '0,2':{tmpl:'blocks', enemies:['darknut','darknut'], drop:'key', secretE:true},
-   '4,3':{tmpl:'plain',  enemies:['zol','zol','zol','bubble']},
-   '5,3':{tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
-   '5,4':{tmpl:'plain',  enemies:['zol','zol','bubble']},
-   '3,2':{tmpl:'blocks', enemies:['zol','zol','bubble','bubble'], lockN:true},
-   '3,1':{tmpl:'plain',  enemies:['darknut','darknut'], drop:'key'},
-   '4,1':{tmpl:'boss',   enemies:['manhandla']},
-   '4,0':{tmpl:'plain',  enemies:[], item:'triforce'},
-   'basement':{tmpl:'basement', enemies:[], item:'raft'},
-  }},
-};
-
-// pull in the plugin labyrinths (levels 4-9) and their art
-for(const n of Object.keys(window.PLUGIN.levels)) LEVELS[n]=window.PLUGIN.levels[n];
-Object.assign(SPR, window.PLUGIN.sprites);
-const EDEFS=window.PLUGIN.enemies, IDEFS=window.PLUGIN.items;
+// ---------------- dungeon layouts ----------------
+// All nine labyrinths come from levels/level1.js .. level9.js through the
+// shared levels/api.js registry — the same files and the same table the 2D
+// game reads. The 3D view only needs data (layouts, sprite art, enemy/item
+// metadata), so it reads the registry and never runs plugin AI.
+const LEVELS = GameAPI.registry.levels;
+Object.assign(SPR, GameAPI.registry.sprites);
+const EDEFS=GameAPI.registry.enemies, IDEFS=GameAPI.registry.items;
 function maxLvl(){ return Math.max(...Object.keys(LEVELS).map(Number)); }
 
 let LVL=1, L=LEVELS[1], R=L.rooms;
@@ -391,7 +323,7 @@ function tryUnlock(dx,dy){
     }
   }
 }
-function niceName(t){ return t.replace(/^l\d+_/,'').replace(/_/g,' ').toUpperCase(); }
+function niceName(t){ return t==='magboomerang' ? 'MAGICAL BOOMERANG' : t.replace(/^l\d+_/,'').replace(/_/g,' ').toUpperCase(); }
 function onRoomMaybeCleared(){
   if(enemies.some(e=>e.t!=='bubble')) return;
   const room=R[roomKey];

@@ -22,6 +22,18 @@
   <a href="dungeon3d.html" style="color:#58f898">Explore the labyrinths in 3D &rarr;</a>
 </div>
 <script src="nespal.js"></script>
+<!-- the shared level registry + all nine labyrinths: dungeon mouths read their
+     level number and name from the same files the dungeon games load -->
+<script src="levels/api.js"></script>
+<script src="levels/level1.js"></script>
+<script src="levels/level2.js"></script>
+<script src="levels/level3.js"></script>
+<script src="levels/level4.js"></script>
+<script src="levels/level5.js"></script>
+<script src="levels/level6.js"></script>
+<script src="levels/level7.js"></script>
+<script src="levels/level8.js"></script>
+<script src="levels/level9.js"></script>
 <script src="overworld/tiles.js"></script>
 <script src="overworld/enemies.js"></script>
 <script src="overworld/row0.js"></script>
@@ -1352,11 +1364,14 @@ function updatePlayer(){
   // the tile column, faces up, and sinks into the opening (mode 'walkin' locks
   // input and freezes enemies/projectiles like 'dying' does). No double-trigger:
   // the mode change makes this branch unreachable until we're back in 'play'.
-  if (ch==='D' && curScr.dungeon){
+  // the mouth only opens onto a labyrinth that is registered in levels/ —
+  // the dungeon game would otherwise boot Level 1 instead
+  const lvlDef = curScr.dungeon && GameAPI.registry.levels[curScr.dungeon];
+  if (ch==='D' && lvlDef){
     state.mode='walkin'; state.walkT=24; state.walkTy=ctx_.ty;
     state.walkNext={kind:'dungeon', level:curScr.dungeon};
     player.x=ctx_.tx*TILE; player.dir='up';
-    Music.stop(); sfx.stairs(); toast('LEVEL-'+curScr.dungeon);
+    Music.stop(); sfx.stairs(); toast('LEVEL-'+curScr.dungeon+' '+lvlDef.name);
   } else if (ch==='C'){
     state.mode='walkin'; state.walkT=24; state.walkTy=ctx_.ty;
     const spot=OW_SECRETS[state.sc+','+state.sr];

@@ -1,8 +1,44 @@
 # Level Plugin API
 
-Each level is ONE self-contained file `levels/levelN.js`, loaded after the
-engine. Wrap everything in an IIFE: `(function(){ ... })();`. Use only the
-global `GameAPI` — never touch engine internals or other files.
+Each level is ONE self-contained file `levels/levelN.js`. All nine labyrinths
+(Eagle, Moon and Manji included) are level files; none are inline in a game.
+Wrap everything in an IIFE: `(function(){ ... })();`. Use only the global
+`GameAPI` — never touch engine internals or other files.
+
+## Registry and consumers
+
+`levels/api.js` defines `window.GameAPI` and is loaded before any level file.
+Level files only call the `register*` functions at load time; the registry
+keeps what they register. Every consumer loads the same files in the same
+order (`levels/api.js`, then `level1.js` … `level9.js`) and reads the same
+tables — no consumer keeps its own copy of a level or a shim:
+
+| Consumer | Uses |
+|---|---|
+| `index.html` (2D dungeon) | everything; attaches the runtime helpers below and runs plugin hooks |
+| `overworld.html` | level numbers and `name` for the dungeon mouths; a mouth only opens onto a registered level |
+| `dungeon3d.html` (3D diorama) | layouts, sprite art, enemy/item metadata (`boss`, `hp`, `sprite`); never runs plugin hooks |
+| `levels/harness.js`, `overworld/validate.js` | validation under Node |
+
+Registry members (in addition to the `register*` calls):
+
+- `GameAPI.registry` — `{levels, sprites, enemies, items}`, keyed by level
+  number / sprite name / type. Consumers read these tables directly (the 2D
+  engine's `LEVELS` *is* `GameAPI.registry.levels`). Not flattened onto
+  `GameAPI`, because `GameAPI.enemies` is the engine's live enemy array.
+- `GameAPI.levelNumbers()` — sorted registered level numbers.
+- `GameAPI.onRegister(fn)` — `fn(kind, key, value)` for registrations that
+  happen after a consumer started (`kind`: `'level'|'sprite'|'enemy'|'item'`).
+- `GameAPI.attach(helpers)` — how an engine adds its runtime helpers
+  (`player`, `ctx`, `rectSolid`, …) to the same object. It refuses to replace
+  the registry members.
+- `GameAPI.snapshot(table?)` — canonical JSON of the level data (functions
+  dropped, keys sorted). `tools/smoke.mjs` compares each page's snapshot of
+  its own level table with `node levels/harness.js --snapshot`, so a consumer
+  that loads a different level set, or edits the data, fails CI.
+- Static at load time: `TILE`, `COLS`, `ROWS`, `PLAY_Y`, `DIRV`. Every other
+  helper exists only once a game has started — use them inside hooks, via the
+  `api` argument, never at the top level of a level file.
 
 ## Hard rules
 
@@ -15,7 +51,9 @@ global `GameAPI` — never touch engine internals or other files.
    Built-in names (below) may be reused freely.
 3. Your boss **must always take damage from `src === 'bomb'`** (no
    permanent immunity), so the player can never soft-lock and tests pass.
-4. Create ONLY `levels/levelN.js`. No other file edits.
+4. Create ONLY `levels/levelN.js` (and add its `<script>` tag, after the
+   existing level tags, to `index.html`, `overworld.html` and
+   `dungeon3d.html`). No other file edits.
 
 ## Registration calls
 
@@ -59,7 +97,7 @@ Constraints (the harness enforces the first two):
 - NES PALETTE DISCIPLINE: every opaque color (theme hexes, `drawText` colors,
   custom `draw()` fills) must be an entry from `../nespal.js` — the 54-color
   NES 2C02 master palette — or pure black. Low-alpha `rgba(...)` overlays are
-  exempt. Check with `node ../tools/palcheck.js` (sprite art uses `PAL` chars,
+  exempt. Check with `node tools/palcheck.js` (sprite art uses `PAL` chars,
   which are already NES-snapped).
 
 ### Room schema
@@ -162,7 +200,10 @@ Rows of palette characters, `.` = transparent, auto-padded; any width/height
 ## Validate before finishing
 
 ```bash
-cd /home/john/fable5/zelda/levels
-node harness.js level4.js
+node levels/harness.js level4.js    # one file (a bare name resolves inside levels/)
+node levels/harness.js --all        # all nine, plus "levels 1-9 all register"
+node tools/palcheck.js              # theme hexes + custom draw() fills are NES entries
+npm run smoke                       # the three games load it identically, no console errors
 ```
-Must print `VALIDATION PASSED`. Fix everything it reports.
+The harness must print `VALIDATION PASSED`. Fix everything it reports. CI
+runs all of these on every push (`.github/workflows/ci.yml`).

@@ -22,6 +22,17 @@
   <a href="dungeon3d.html" style="color:#58f898">Explore the labyrinths in 3D &rarr;</a>
 </div>
 <script src="nespal.js"></script>
+<!-- the shared level registry, then all nine labyrinths (levels/API.md) -->
+<script src="levels/api.js"></script>
+<script src="levels/level1.js"></script>
+<script src="levels/level2.js"></script>
+<script src="levels/level3.js"></script>
+<script src="levels/level4.js"></script>
+<script src="levels/level5.js"></script>
+<script src="levels/level6.js"></script>
+<script src="levels/level7.js"></script>
+<script src="levels/level8.js"></script>
+<script src="levels/level9.js"></script>
 <script>
 "use strict";
 // ============================================================
@@ -602,6 +613,7 @@ beam_v1:[
 "....u...",
 ],
 };
+Object.assign(SPR, GameAPI.registry.sprites); // plugin art (lN_-prefixed, never clashes with built-ins)
 // Dodongo: 24-wide armored beast facing left
 SPR.dodongo=[
 "........dddddddddd......",
@@ -787,66 +799,12 @@ const sfx = {
   secret(){ [784,988,1175,1568].forEach((f,i)=>setTimeout(()=>beep(f,0.14,'square',0.11),i*90)); },
 };
 
-// ---------------- dungeon layouts (approximations of the classic shapes) ----------------
-// rooms keyed "col,row" on a 6x6 grid
-const LEVELS = {
- 1: { name:'EAGLE', entrance:'3,5', bossRoom:'3,1', triforceRoom:'3,0', stairsRoom:'5,3', bossName:'AQUAMENTUS',
-  rooms:{
-   '3,5':{name:'entrance', tmpl:'plain', enemies:[]},
-   '2,5':{name:'westfoot', tmpl:'blocks', enemies:['keese','keese','keese'], drop:'key'},
-   '4,5':{name:'eastfoot', tmpl:'blocks', enemies:['gel','gel','gel','gel','gel'], drop:'key'},
-   '3,4':{name:'tail',     tmpl:'plain',  enemies:['gel','gel','gel'], lockN:true},
-   '2,4':{name:'maproom',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos'], item:'map'},
-   '0,3':{name:'westtip',  tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
-   '0,4':{name:'secret',   tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key', secretN:true},
-   '1,3':{name:'westwing', tmpl:'plain',  enemies:['stalfos','stalfos'], item:'compass'},
-   '2,3':{name:'westmid',  tmpl:'blocks', enemies:['stalfos','stalfos','stalfos']},
-   '3,3':{name:'crossing', tmpl:'oldman', enemies:[], lockN:true, text:['THE BOW WAITS BELOW','THE EASTERN WING.']},
-   '4,3':{name:'eastmid',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'boomerang'},
-   '5,3':{name:'easttip',  tmpl:'stairs', enemies:['keese','keese','wallmaster']},
-   '3,2':{name:'grabber',  tmpl:'plain',  enemies:['wallmaster','wallmaster','stalfos'], lockN:true, dark:true},
-   '3,1':{name:'boss',     tmpl:'boss',   enemies:['aquamentus']},
-   '3,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
-   'basement':{name:'basement', tmpl:'basement', enemies:[], item:'bow'},
-  }},
- 2: { name:'MOON', entrance:'2,5', bossRoom:'2,1', triforceRoom:'2,0', stairsRoom:null, bossName:'DODONGO',
-  theme:{ wall:'#008888', wallDark:'#004058', wallLight:'#58f898',
-          block:'#008888', floor:'#000000', grid:'#004058' },
-  rooms:{
-   '2,5':{name:'entrance', tmpl:'plain',  enemies:[]},
-   '1,5':{name:'horn-s',   tmpl:'blocks', enemies:['rope','rope','rope'], drop:'key'},
-   '0,5':{name:'secret',   tmpl:'plain',  enemies:['rope','rope','rope'], item:'map', secretE:true},
-   '2,4':{name:'spine-s',  tmpl:'plain',  enemies:['gel','gel','gel','gel'], lockN:true},
-   '1,4':{name:'arc-s',    tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
-   '2,3':{name:'spine-m',  tmpl:'blocks', enemies:['goriya','goriya','goriya'], drop:'magboomerang', lockN:true},
-   '1,3':{name:'arc-m',    tmpl:'plain',  enemies:['rope','rope','rope','rope'], drop:'bombs'},
-   '2,2':{name:'sage',     tmpl:'oldman', enemies:[], lockN:true, text:['THE BEAST BELOW THE MOON','FEARS A MIGHTY BLAST.']},
-   '1,2':{name:'arc-n',    tmpl:'blocks', enemies:['goriya','goriya','rope'], drop:'key', dark:true},
-   '2,1':{name:'boss',     tmpl:'boss',   enemies:['dodongo']},
-   '2,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
-  }},
- 3: { name:'MANJI', entrance:'3,5', bossRoom:'4,1', triforceRoom:'4,0', stairsRoom:'2,3', bossName:'MANHANDLA',
-  theme:{ wall:'#e45c10', wallDark:'#503000', wallLight:'#fca044',
-          block:'#a81000', floor:'#000000', grid:'#503000' },
-  rooms:{
-   '3,5':{name:'entrance', tmpl:'plain',  enemies:[]},
-   '2,5':{name:'hook-s',   tmpl:'blocks', enemies:['zol','zol','zol','zol'], drop:'key'},
-   '3,4':{name:'arm-s',    tmpl:'plain',  enemies:['keese','keese','keese','keese','keese'], lockN:true},
-   '3,3':{name:'center',   tmpl:'oldman', enemies:[], text:['FOUR HEADS HAS THE FLOWER.','CUT EVERY ONE.']},
-   '2,3':{name:'arm-w',    tmpl:'stairs', enemies:['darknut','darknut']},
-   '1,3':{name:'arm-w2',   tmpl:'blocks', enemies:['darknut','darknut','darknut'], drop:'key', lockN:true},
-   '1,2':{name:'hook-w',   tmpl:'plain',  enemies:['gel','gel','bubble'], drop:'bombs'},
-   '0,2':{name:'secret',   tmpl:'blocks', enemies:['darknut','darknut'], drop:'key', secretE:true},
-   '4,3':{name:'arm-e',    tmpl:'plain',  enemies:['zol','zol','zol','bubble']},
-   '5,3':{name:'arm-e2',   tmpl:'blocks', enemies:['keese','keese','keese','keese'], drop:'key'},
-   '5,4':{name:'hook-e',   tmpl:'plain',  enemies:['zol','zol','bubble']},
-   '3,2':{name:'arm-n',    tmpl:'blocks', enemies:['zol','zol','bubble','bubble'], lockN:true},
-   '3,1':{name:'arm-n2',   tmpl:'plain',  enemies:['darknut','darknut'], drop:'key'},
-   '4,1':{name:'boss',     tmpl:'boss',   enemies:['manhandla']},
-   '4,0':{name:'triforce', tmpl:'plain',  enemies:[], item:'triforce'},
-   'basement':{name:'basement', tmpl:'basement', enemies:[], item:'raft'},
-  }},
-};
+// ---------------- dungeon layouts ----------------
+// All nine labyrinths live in levels/level1.js .. level9.js and register into
+// the shared levels/api.js registry before this script runs. LEVELS is that
+// registry's table (not a copy), so the 2D game, the overworld and the 3D
+// diorama read identical data. Rooms keyed "col,row" on a 6x6 grid.
+const LEVELS = GameAPI.registry.levels;
 let LVL=1, L=LEVELS[1], R=L.rooms, ENTRANCE=L.entrance, LS=null;
 function setLevel(n){ LVL=n; L=LEVELS[n]; R=L.rooms; ENTRANCE=L.entrance; LS=state.lvls[n]; }
 function roomAt(c,r){ return R[c+','+r]; }
@@ -893,7 +851,7 @@ function freshLvl(){ return { visited:new Set(), cleared:new Set(), taken:new Se
 const state = {
   mode:'title',                 // title | play | scroll | dying | dead | itemget | levelclear | win
   room: ENTRANCE,
-  lvls:{1:freshLvl(),2:freshLvl(),3:freshLvl()},
+  lvls:Object.fromEntries(Object.keys(LEVELS).map(n=>[n,freshLvl()])),
   frame:0, msg:null, msgTimer:0, deathT:0, itemGet:null, itemT:0,
   winT:0,                       // GRAPHICS_IMPROVEMENT_36: frames since win-screen entry (assembly clock)
   titleFade:30,                 // GRAPHICS_IMPROVEMENT_16: black->scene ramp on title show
@@ -1216,7 +1174,7 @@ function updateDying(){
   if (t>=140) state.mode='dead';
 }
 const BOSS_TYPES=['aquamentus','dodongo','manhead'];
-const ENEMY_DEFS={}, ITEM_DEFS={};   // filled by levels/levelN.js plugins
+const ENEMY_DEFS=GameAPI.registry.enemies, ITEM_DEFS=GameAPI.registry.items; // levels/levelN.js registrations
 function isBossType(t){ return BOSS_TYPES.includes(t) || !!(ENEMY_DEFS[t]&&ENEMY_DEFS[t].boss); }
 // GRAPHICS_IMPROVEMENT_21: spawn-in materialization — while spawning an enemy
 // runs no AI, deals no contact damage, and cannot be hurt by any weapon.
@@ -2024,7 +1982,7 @@ function drawScrollPlayer(s,p){
 // Per-dungeon color theme (see levels/API.md). Levels without a `theme` use this.
 const DEFAULT_THEME={ wall:'#0058f8', wallDark:'#0000bc', wallLight:'#6844fc',
                       block:'#0058f8', floor:'#000000', grid:'#004058' };
-// ---------------- side-view basement (BASEMENT_SPEC.md) ----------------
+// ---------------- side-view basement (docs/specs/BASEMENT_SPEC.md) ----------------
 // The cellar is an elevation view: brick wall, black hollows, ladder lanes.
 // All coordinates are the usual room pixels; "feet" = sprite bottom (y+13).
 const BAS = {
@@ -3285,10 +3243,12 @@ function frame(){
   if (state.mode==='dead') drawDead();
   requestAnimationFrame(frame);
 }
-// ---------------- plugin API for additional labyrinths ----------------
-// Level files (levels/levelN.js) register everything through this object.
+// ---------------- plugin API: runtime helpers ----------------
+// Registration lives in levels/api.js (loaded before this script). The engine
+// attaches its runtime helpers to that same GameAPI object, so plugin hooks
+// (init/update/draw/onHurt/onDeath) receive the live game through it.
 function maxLvl(){ return Math.max(...Object.keys(LEVELS).map(Number)); }
-const GameAPI = {
+GameAPI.attach({
   TILE, COLS, ROWS, DIRV, PAL, randDir, rectSolid, overlap, sfx, beep, toast,
   drawSpriteAt, sprite, drawText, hurtPlayer, hurtEnemy, placeItem, ctx, PLAY_Y,
   get player(){return player}, get enemies(){return enemies},
@@ -3296,12 +3256,12 @@ const GameAPI = {
   get state(){return state}, get LS(){return LS}, get LVL(){return LVL},
   get keys(){return keys},
   fireball(x,y,vx,vy){ projectiles.push({who:'enemy',type:'fireball',x,y,vx,vy,w:6,h:6}); },
-  registerLevel(n,def){ LEVELS[n]=def; state.lvls[n]=freshLvl(); },
-  registerSprites(o){ Object.assign(SPR,o); },
-  registerEnemy(t,def){ ENEMY_DEFS[t]=def; },
-  registerItem(t,def){ ITEM_DEFS[t]=def; },
-};
-window.GameAPI = GameAPI;
+});
+// a level file loaded after the engine still lands in the live tables
+GameAPI.onRegister((kind, key, value)=>{
+  if (kind==='level') state.lvls[key]=freshLvl();
+  else if (kind==='sprite') SPR[key]=value;
+});
 
 Music.initTrack();
 enterRoom(ENTRANCE);
@@ -3321,11 +3281,5 @@ if (location.search.includes('room=')){
 if (location.search.includes('screen=files')) state.mode='fileselect';
 requestAnimationFrame(frame);
 </script>
-<script src="levels/level4.js"></script>
-<script src="levels/level5.js"></script>
-<script src="levels/level6.js"></script>
-<script src="levels/level7.js"></script>
-<script src="levels/level8.js"></script>
-<script src="levels/level9.js"></script>
 </body>
 </html>

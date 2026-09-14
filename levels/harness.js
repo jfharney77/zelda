@@ -1,9 +1,18 @@
 #!/usr/bin/env node
-// Static validator for level plugin files. Usage: node harness.js level4.js
+// Static validator for level plugin files.
+//   node levels/harness.js level4.js            validate one level file
+//   node levels/harness.js --all                validate levels/level1.js .. level9.js
+//   node levels/harness.js --snapshot           print the canonical JSON of all
+//                                               nine levels as loaded through
+//                                               levels/api.js (tools/smoke.mjs
+//                                               compares it with each game page)
+// Level files register through the same levels/api.js registry the games use;
+// only the runtime helpers below are stubs.
 "use strict";
+const fs = require('fs');
 const path = require('path');
-const file = process.argv[2];
-if (!file){ console.error('usage: node harness.js levelN.js'); process.exit(2); }
+const LEVEL_DIR = __dirname;
+const LEVEL_FILES = [1,2,3,4,5,6,7,8,9].map(n=>path.join(LEVEL_DIR, 'level'+n+'.js'));
 
 const BUILTIN_ENEMIES = ['keese','gel','stalfos','goriya','wallmaster','rope','zol',
                          'darknut','bubble','aquamentus','dodongo','manhandla'];
@@ -12,28 +21,38 @@ const BUILTIN_ITEMS = ['map','compass','triforce','key','bombs','boomerang',
 const TMPLS = ['plain','blocks','boss','stairs','oldman','basement'];
 const PALETTE = 'gfhkwroybmdpu.';
 
+// fresh registry per file: re-require levels/api.js and attach runtime stubs
+function loadRegistry(files){
+  delete require.cache[require.resolve('./api.js')];
+  for (const f of files) delete require.cache[path.resolve(f)];
+  const api = require('./api.js');
+  global.GameAPI = api;
+  global.window = { GameAPI: api };
+  api.attach({
+    PAL:{}, randDir:()=> 'up', rectSolid:()=>false, overlap:()=>false,
+    sfx:new Proxy({},{get:()=>()=>{}}), beep:()=>{}, toast:()=>{},
+    drawSpriteAt:()=>{}, sprite:()=>{}, drawText:()=>{}, hurtPlayer:()=>{}, hurtEnemy:()=>{},
+    placeItem:()=>{}, ctx:new Proxy({},{get:()=>()=>{},set:()=>true}),
+    player:{}, enemies:[], projectiles:[], floorItems:[], state:{frame:0},
+    LS:{}, LVL:0, keys:{},
+    fireball:()=>{},
+  });
+  for (const f of files) require(path.resolve(f));
+  return api;
+}
+
+function resolveLevelFile(f){
+  if (fs.existsSync(f)) return f;
+  const inDir = path.join(LEVEL_DIR, f);
+  return fs.existsSync(inDir) ? inDir : f;
+}
+
+function validate(file){
 const errors = [], warnings = [];
-const reg = { levels:{}, sprites:{}, enemies:{}, items:{} };
-
-global.window = {};
-global.GameAPI = {
-  TILE:16, COLS:16, ROWS:11,
-  DIRV:{up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]},
-  PAL:{}, randDir:()=> 'up', rectSolid:()=>false, overlap:()=>false,
-  sfx:new Proxy({},{get:()=>()=>{}}), beep:()=>{}, toast:()=>{},
-  drawSpriteAt:()=>{}, sprite:()=>{}, hurtPlayer:()=>{}, hurtEnemy:()=>{},
-  placeItem:()=>{}, ctx:new Proxy({},{get:()=>()=>{},set:()=>true}), PLAY_Y:56,
-  player:{}, enemies:[], projectiles:[], floorItems:[], state:{frame:0},
-  LS:{}, LVL:0, keys:{},
-  fireball:()=>{},
-  registerLevel(n,def){ reg.levels[n]=def; },
-  registerSprites(o){ Object.assign(reg.sprites,o); },
-  registerEnemy(t,def){ reg.enemies[t]=def; },
-  registerItem(t,def){ reg.items[t]=def; },
-};
-
-try { require(path.resolve(file)); }
-catch(e){ console.error('LOAD ERROR: '+e.stack); process.exit(1); }
+let api;
+try { api = loadRegistry([file]); }
+catch(e){ return { errors:['LOAD ERROR: '+e.stack], warnings }; }
+const reg = api.registry;
 
 const lvlNums = Object.keys(reg.levels);
 if (lvlNums.length!==1) errors.push(`expected exactly 1 registerLevel call, got ${lvlNums.length}`);
@@ -151,10 +170,36 @@ for (const [name,rows] of Object.entries(reg.sprites)){
       if (!PALETTE.includes(ch)) errors.push(`sprite '${name}' uses unknown palette char '${ch}'`);
 }
 
-for (const w of warnings) console.log('WARN: '+w);
-if (errors.length){
-  for (const e of errors) console.log('ERROR: '+e);
-  console.log('VALIDATION FAILED ('+errors.length+' errors)');
-  process.exit(1);
+return { errors, warnings };
 }
-console.log('VALIDATION PASSED'+(warnings.length?` (${warnings.length} warnings)`:''));
+
+const args = process.argv.slice(2);
+if (!args.length){ console.error('usage: node levels/harness.js levelN.js | --all | --snapshot'); process.exit(2); }
+if (args[0]==='--snapshot'){
+  process.stdout.write(loadRegistry(LEVEL_FILES).snapshot()+'\n');
+  process.exit(0);
+}
+const files = args[0]==='--all' ? LEVEL_FILES : args.map(resolveLevelFile);
+let failed = 0;
+for (const file of files){
+  const { errors, warnings } = validate(file);
+  if (files.length>1) console.log('--- '+path.relative(process.cwd(), file));
+  for (const w of warnings) console.log('WARN: '+w);
+  if (errors.length){
+    for (const e of errors) console.log('ERROR: '+e);
+    console.log('VALIDATION FAILED ('+errors.length+' errors)');
+    failed++;
+  } else {
+    console.log('VALIDATION PASSED'+(warnings.length?` (${warnings.length} warnings)`:''));
+  }
+}
+if (files.length>1){
+  // all nine together: level numbers must be exactly 1..9, no duplicate registrations
+  let nums = [];
+  try { nums = loadRegistry(files).levelNumbers(); } catch(_){ /* load error already reported above */ }
+  if (args[0]==='--all' && nums.join(',')!=='1,2,3,4,5,6,7,8,9'){
+    console.log('ERROR: expected levels 1-9 to register, got ['+nums.join(',')+']'); failed++;
+  }
+  console.log(failed ? `${failed} level file(s) FAILED` : `ALL ${files.length} LEVEL FILES PASSED`);
+}
+process.exit(failed ? 1 : 0);
