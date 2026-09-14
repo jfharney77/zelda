@@ -8,7 +8,7 @@ on:
 
 jobs:
   data:
-    name: Level harness, palette, overworld data
+    name: Level harness, palette, overworld data, asset allowlist
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +21,8 @@ jobs:
         run: node tools/palcheck.js
       - name: Overworld data
         run: node overworld/validate.js
+      - name: Binary assets are allowlisted and documented in PROVENANCE.md
+        run: node tools/assetcheck.js
 
   smoke:
     name: Headless browser smoke test

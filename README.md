@@ -4,9 +4,29 @@ A fan-made homage to the dungeons of the classic NES action-adventure,
 built from scratch: original code, original pixel art (drawn in the 8-bit
 style, not extracted from any ROM), and original hint text.
 
-Levels 1–3 live in `index.html`; levels 4–9 are plugin files under
-`levels/` registered through the `GameAPI` documented in `levels/API.md`
-(validate a level file with `node levels/harness.js levelN.js`).
+## Fan work
+
+- **Non-commercial.** This is an unofficial homage made for fun. It is not
+  sold, not monetized, and not affiliated with or endorsed by the owners of
+  the original game. The original game's names and trademarks belong to their
+  owners.
+- **Original assets.** Every sprite is drawn by hand as palette characters in
+  the source, every tile and room is drawn by code, every line of hint text is
+  written for this project, and sound effects and fallback music are
+  synthesized at runtime.
+- **No ROM content.** No graphics, music, text or data has been extracted from
+  the original game or any ROM, and none will be accepted.
+- **Checked, not just promised.** `PROVENANCE.md` records the origin of every
+  asset class and every binary file, and CI rejects binary files that aren't
+  allowlisted and documented there. Six files are not yet in line with this
+  statement and are marked for removal: the two `.wav` music tracks, which
+  have no documented origin, and four composition-reference images of other
+  people's work in `docs/reference/` (see `PROVENANCE.md`).
+
+All nine labyrinths are level files under `levels/`, registered through the
+`GameAPI` documented in `levels/API.md` and shared by the 2D game, the
+overworld and the 3D diorama. Validate them with
+`node levels/harness.js --all`; `npm test` runs every check CI runs.
 
 ## Run it
 
@@ -116,11 +136,11 @@ bow, raft, keys and heart containers carry with you.
 
 ## Music
 
-The game loops `zelda_dungeon.wav` (a user-supplied recording placed in
-this folder) in all three dungeons; it pauses on death or victory and
-toggles with M. If the wav file is missing or fails to load, the game
-falls back to an original minor-key chiptune synthesized live with the
-Web Audio API.
+If `zelda_dungeon.wav` is present, the dungeon game loops it in the
+dungeons; it pauses on death or victory and toggles with M. If the file is
+missing or fails to load, the game plays an original minor-key chiptune
+synthesized live with the Web Audio API. The overworld loops `overworld.wav`
+the same way and falls back to sound effects only.
 
-Note: the wav file is not included in this codebase's original assets —
-it's your own export, and its licensing is your responsibility.
+Neither `.wav` file is an original asset of this project and neither has a
+documented origin. See `PROVENANCE.md`; they are marked for removal.

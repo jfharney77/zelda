@@ -6,8 +6,9 @@
     "check:levels": "node levels/harness.js --all",
     "check:palette": "node tools/palcheck.js",
     "check:overworld": "node overworld/validate.js",
+    "check:assets": "node tools/assetcheck.js",
     "smoke": "node tools/smoke.mjs",
-    "test": "npm run check:levels && npm run check:palette && npm run check:overworld && npm run smoke"
+    "test": "npm run check:levels && npm run check:palette && npm run check:overworld && npm run check:assets && npm run smoke"
   },
   "devDependencies": {
     "playwright": "1.63.0"

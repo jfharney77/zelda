@@ -1,0 +1,16 @@
+# Binary assets allowed in the repo. tools/assetcheck.js fails CI on any other
+# binary file, and on an allowlisted file whose bytes changed.
+#
+# Format: <sha256>  <path>  <status>
+#   status "ok"               an asset with a documented origin in PROVENANCE.md
+#   status "pending-removal"  kept for now, origin not ours; see DEFERRED_ACTIONS.md
+#
+# Adding a binary: document where it came from in PROVENANCE.md first, then add
+# its line here (sha256sum <path>). Prefer code: sprites are palette-char arrays
+# and sound is synthesized, so the games need no binary assets at all.
+2d8909891eeab56a59d79aa9966a7f991522ab482463a6afe6ff6cb5920f3260  docs/reference/dungeon3d.jpg  pending-removal
+9e6474b1d9eb13baf9ba1b9b924435872ee7cca79132891fbbeace8ab9f3796a  docs/reference/dungeon_basement.png  pending-removal
+a58694b124ceb044a642d7211210e2cc0b34d5739e354eb84ef5e46c9f65f167  docs/reference/savegame.png  pending-removal
+dedb8d4065f193fd968041abbbd682ab6fdf0a9fad1e244db6b41bf88c4e4a49  docs/reference/starting_screen.jpg  pending-removal
+737ba475d413d38fc73269e4c3a37f48d7002f2baef2ef7996c79fb9414108b8  overworld.wav  pending-removal
+09da1641aa22768f001e2e10b26976d9fa9d964bcdc1eb0b0d80c0e1651052e6  zelda_dungeon.wav  pending-removal

@@ -23,4 +23,5 @@ Spec: `docs/specs/GRAPHICS_IMPROVEMENT_19_SPEC.md`.
 - `dungeon3d.html` still carries its own copy of the built-in sprites (Link, keese, Aquamentus and the rest) and of `PAL`. Level data is now shared through `levels/api.js`; the built-in sprite table could be shared the same way.
 
 ## Soundtrack
-- See `PROVENANCE.md`: `zelda_dungeon.wav` and `overworld.wav` have no documented origin. The games already fall back to synthesized audio; `DEFERRED_ACTIONS.md` has the removal steps.
+- See `PROVENANCE.md`: `zelda_dungeon.wav` and `overworld.wav` have no documented origin. The dungeon game already falls back to an original synthesized chiptune; `DEFERRED_ACTIONS.md` has the removal steps.
+- The overworld has no synthesized music: without `overworld.wav` it plays sound effects only. Compose an original overworld loop for the same Web Audio synth before (or when) the wav goes, so removing it costs nothing.
