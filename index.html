@@ -875,12 +875,164 @@ let boomerangObj=null;
 let scroll=null; // {dir, t, from, to}
 
 // ---------------- save files (three slots, classic file-select flow) ----------------
-const store = (typeof localStorage!=='undefined') ? localStorage
-  : (()=>{ let m={}; return {getItem:k=>(k in m?m[k]:null), setItem:(k,v)=>{m[k]=String(v);}}; })();
+// Storage format history (bump SAVE_VERSION and add a SAVE_MIGRATIONS step
+// whenever the stored shape changes; never edit an old step):
+//   v1 (2026-07)  bare array [slot0, slot1, slot2]
+//   v2 (2026-09)  {v:2, slots:[slot0, slot1, slot2]}
+// A slot is null or {name, lvl, p:{...player fields}, lvls:{N:{v,c,t,o,b,m,k}}}.
+// A blob this build can't read (newer version, corrupt JSON) is copied to a
+// backup key and left alone; the game starts fresh instead of overwriting it.
 const SAVE_KEY='nineLabyrinthsSaves';
+const SAVE_VERSION=2;
+const SAVE_MIGRATIONS={
+  1: a => ({ v:2, slots:[0,1,2].map(i=> (Array.isArray(a) && a[i]) || null) }),
+};
+// every storage access goes through `store`; if localStorage is missing, blocked
+// (private mode, sandboxed file://) or throws, an in-memory stand-in keeps the
+// session playable and the file screens say progress won't persist
+function probeStorage(){
+  try{
+    const ls=window.localStorage, k='nineLabyrinthsProbe';
+    ls.setItem(k,'1'); ls.removeItem(k);
+    return ls;
+  }catch(e){ return null; }
+}
+const memStore=(()=>{ const m={}; return {
+  getItem:k=>(k in m ? m[k] : null), setItem:(k,v)=>{ m[k]=String(v); }, removeItem:k=>{ delete m[k]; } }; })();
+const storageOK=!!probeStorage();
+const store=storageOK ? window.localStorage : memStore;
+let saveWarn=storageOK ? null : 'PROGRESS WILL NOT BE SAVED';
+let saveBlocked=false;          // true = never write SAVE_KEY this session (unreadable blob we couldn't back up)
 let saves=[null,null,null], activeSlot=-1;
-try{ const raw=store.getItem(SAVE_KEY); if(raw){ const a=JSON.parse(raw); for(let i=0;i<3;i++) saves[i]=a[i]||null; } }catch(e){}
-function persistSaves(){ try{ store.setItem(SAVE_KEY, JSON.stringify(saves)); }catch(e){} }
+function validSaveRecord(r){
+  return !!r && typeof r==='object' && typeof r.name==='string' && r.name.length>0 &&
+    (r.lvl===undefined || Number.isInteger(r.lvl)) && (r.p===undefined || typeof r.p==='object');
+}
+// upgrade a parsed blob of any known version to {v:SAVE_VERSION, slots}; null if unknown
+function migrateSaves(blob){
+  let cur=blob, v=Array.isArray(blob) ? 1 : (blob && Number.isInteger(blob.v) ? blob.v : NaN);
+  if (!(v>=1 && v<=SAVE_VERSION)) return null;
+  while (v<SAVE_VERSION){ cur=SAVE_MIGRATIONS[v](cur); v++; }
+  if (!cur || !Array.isArray(cur.slots)) return null;
+  return { v:SAVE_VERSION, slots:[0,1,2].map(i=> validSaveRecord(cur.slots[i]) ? cur.slots[i] : null) };
+}
+function backupSaveBlob(raw, tag){
+  try{ // already backed up on an earlier load? reuse it instead of piling up copies
+    for (let i=0;i<store.length;i++){ const kk=store.key(i);
+      if (kk && kk.startsWith(SAVE_KEY+'.'+tag+'.') && store.getItem(kk)===raw) return kk; }
+  }catch(e){}
+  const k=SAVE_KEY+'.'+tag+'.'+Date.now();
+  try{ store.setItem(k, raw); return k; }catch(e){ return null; }
+}
+(function loadSaves(){
+  let raw=null;
+  try{ raw=store.getItem(SAVE_KEY); }catch(e){ saveWarn='PROGRESS WILL NOT BE SAVED'; return; }
+  if (raw===null) return;
+  let parsed, data=null;
+  try{ parsed=JSON.parse(raw); data=migrateSaves(parsed); }catch(e){ data=null; }
+  if (data){
+    saves=data.slots;
+    const oldV=Array.isArray(parsed) ? 1 : parsed.v;
+    if (oldV<SAVE_VERSION) backupSaveBlob(raw, 'v'+oldV);   // keep the pre-migration copy
+    return;
+  }
+  // unknown version or corrupt: preserve it, start fresh
+  if (!backupSaveBlob(raw, 'unreadable')){
+    saveBlocked=true;
+    saveWarn='OLD SAVE DATA KEPT - NOT SAVING';
+  } else {
+    saveWarn='UNREADABLE SAVE DATA WAS BACKED UP';
+  }
+})();
+function persistSaves(){
+  if (saveBlocked) return false;
+  try{
+    store.setItem(SAVE_KEY, JSON.stringify({v:SAVE_VERSION, slots:saves}));
+    return true;
+  }catch(e){
+    if (saveWarn!=='SAVE FAILED - EXPORT YOUR FILE') toast('SAVE FAILED');
+    saveWarn='SAVE FAILED - EXPORT YOUR FILE';
+    return false;
+  }
+}
+// ---- save codes: back a file up outside the browser (export/import) ----
+// "NL<version>-<fnv1a hex>-<base64url JSON>", grouped in blocks of 8 like an
+// old password screen. Whitespace is ignored on import; the checksum catches typos.
+function fnv1a(str){
+  let h=0x811c9dc5;
+  for (let i=0;i<str.length;i++){ h^=str.charCodeAt(i); h=Math.imul(h,0x01000193)>>>0; }
+  return ('0000000'+h.toString(16)).slice(-8);
+}
+function b64urlEncode(str){
+  const bytes=new TextEncoder().encode(str); let bin='';
+  for (const b of bytes) bin+=String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function b64urlDecode(s){
+  const bin=atob(s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4));
+  return new TextDecoder().decode(Uint8Array.from(bin, c=>c.charCodeAt(0)));
+}
+function encodeSaveCode(record){
+  const body=b64urlEncode(JSON.stringify(record));
+  const code='NL'+SAVE_VERSION+'-'+fnv1a(body)+'-'+body;
+  return code.match(/.{1,8}/g).join(' ');
+}
+// returns a valid save record, or throws an Error whose message is shown to the player
+function decodeSaveCode(text){
+  const m=/^NL(\d+)-([0-9a-f]{8})-([A-Za-z0-9_-]+)$/.exec(String(text).replace(/\s+/g,''));
+  if (!m) throw new Error('NOT A SAVE CODE');
+  const v=Number(m[1]);
+  if (v>SAVE_VERSION) throw new Error('CODE IS FROM A NEWER VERSION');
+  if (fnv1a(m[3])!==m[2]) throw new Error('CODE HAS A TYPO');
+  let rec;
+  try{ rec=JSON.parse(b64urlDecode(m[3])); }catch(e){ throw new Error('CODE IS DAMAGED'); }
+  const up=migrateSaves(v===1 ? [rec] : {v, slots:[rec]});   // run the same migrations as storage
+  if (!up || !up.slots[0]) throw new Error('CODE IS DAMAGED');
+  return up.slots[0];
+}
+function exportSave(slot){
+  const rec=saves[slot]; if (!rec){ beep(160,0.15,'square',0.1); return; }
+  const code=encodeSaveCode(rec);
+  const text='THE NINE LABYRINTHS - SAVE FILE\n'+
+    'Name: '+rec.name+'   Level reached: '+(rec.lvl||1)+'\n'+
+    'To restore: open the file select, choose a slot, press I, and paste this code or pick this file.\n\n'+code+'\n';
+  try{
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([text], {type:'text/plain'}));
+    a.download='nine-labyrinths-'+rec.name.replace(/[^A-Z0-9]+/gi,'_').toLowerCase()+'.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+  }catch(e){}
+  try{ if (navigator.clipboard) navigator.clipboard.writeText(code).catch(()=>{}); }catch(e){}
+  toast('FILE EXPORTED - CODE COPIED');
+  sfx.item();
+}
+function importSaveText(slot, text){
+  let rec;
+  try{ rec=decodeSaveCode(text); }catch(err){ toast(err.message); beep(160,0.15,'square',0.1); return false; }
+  if (saves[slot] && !window.confirm('Replace file '+(slot+1)+' ('+saves[slot].name+') with '+rec.name+'?')) return false;
+  saves[slot]=rec;
+  persistSaves();
+  toast('FILE '+(slot+1)+' RESTORED: '+rec.name);
+  sfx.item();
+  return true;
+}
+function importSave(slot){
+  let text=null;
+  try{ text=window.prompt('Paste a save code for file '+(slot+1)+'.\nLeave it empty and press OK to choose a save file instead.', ''); }catch(e){}
+  if (text===null) return;                       // cancelled
+  if (text.trim()) { importSaveText(slot, text); return; }
+  const input=document.createElement('input');
+  input.type='file'; input.accept='.txt,text/plain';
+  input.onchange=()=>{
+    const f=input.files && input.files[0]; if (!f) return;
+    f.text().then(t=>{
+      const m=/NL\d+-[\s\S]*$/.exec(t);          // the code is the last block of the file
+      importSaveText(slot, m ? m[0] : t);
+    }).catch(()=>toast('COULD NOT READ FILE'));
+  };
+  input.click();
+}
 function serializeLvls(){
   const o={};
   for(const n of Object.keys(LEVELS)){ const s=state.lvls[n]; if(!s) continue;
@@ -941,6 +1093,8 @@ window.addEventListener('keydown', e=>{
     if (e.key==='ArrowUp'){ fs.row=(fs.row+4)%5; beep(500,0.03,'square',0.05); }
     else if (e.key==='ArrowDown'){ fs.row=(fs.row+1)%5; beep(500,0.03,'square',0.05); }
     else if (e.key==='Escape'){ state.mode='title'; }
+    else if (e.key.toLowerCase()==='x'){ if (fs.row<3) exportSave(fs.row); else beep(160,0.15,'square',0.1); }
+    else if (e.key.toLowerCase()==='i'){ if (fs.row<3) importSave(fs.row); else beep(160,0.15,'square',0.1); }
     else if (e.key==='Enter'){
       if (fs.row<3){
         if (saves[fs.row]) continueGame(fs.row);
@@ -2854,6 +3008,7 @@ function drawTitle(){
   drawText(ctx,'EAGLE - MOON - MANJI',128,72,'#f8f8f8',1,'center');
   drawText(ctx,'LEVELS 1-'+maxLvl(),128,84,'#7c7c7c',1,'center');
   drawText(ctx,'PRESS ENTER',128,166,(state.frame>>4)%2===0?'#f8f8f8':'#787878',1,'center');
+  drawSaveWarn(150);
   ctx.drawImage(sprite('link_down'),120,184); // standing on the entrance-room floor
   drawText(ctx,'A FAN-MADE HOMAGE - ORIGINAL ART AND CODE',128,222,'#7c7c7c',1,'center');
   if(state.titleFade>0){ state.titleFade--; // 30-frame black->scene ramp
@@ -2892,7 +3047,15 @@ function drawFileSelect(){
   drawText(ctx,'REGISTER YOUR NAME',66,166,'#f8f8f8',1,'left');
   drawText(ctx,'ELIMINATION MODE',66,182,'#f8f8f8',1,'left');
   if (fs.row>=3) cursorHeart(51, 165+(fs.row-3)*16);
+  if (state.msgTimer>0 && state.msg) drawText(ctx, state.msg, 128, 198, '#f8b800', 1, 'center'); // export/import result
+  else drawText(ctx,'X: EXPORT FILE   I: IMPORT FILE',128,198,'#7c7c7c',1,'center');
   drawText(ctx,'ARROWS: MOVE   ENTER: CHOOSE',128,220,'#787878',1,'center');
+  drawSaveWarn();
+}
+// persistent storage problems are shown on every file screen and the title
+function drawSaveWarn(y){
+  if (!saveWarn) return;
+  drawText(ctx, saveWarn, 128, y===undefined ? 27 : y, (state.frame>>5)%2 ? '#f83800' : '#f8b800', 1, 'center');
 }
 function drawRegister(){
   drawSaveFrame('- REGISTER YOUR NAME -');
@@ -2903,6 +3066,7 @@ function drawRegister(){
   cursorHeart(27, y+4);
   drawText(ctx,'TYPE A NAME (8 LETTERS MAX)',128,150,'#f8f8f8',1,'center');
   drawText(ctx,'ENTER: BEGIN   ESC: BACK',128,164,'#7c7c7c',1,'center');
+  drawSaveWarn();
 }
 function drawEliminate(){
   drawSaveFrame('- ELIMINATION  MODE -', '#f83800');
@@ -2911,6 +3075,7 @@ function drawEliminate(){
   if (fs.row2===3) cursorHeart(51, 165);
   drawText(ctx,'ENTER ERASES THE CHOSEN FILE',128,190,'#f83800',1,'center');
   drawText(ctx,'THERE IS NO WAY BACK',128,200,'#7c7c7c',1,'center');
+  drawSaveWarn();
 }
 function drawDead(){
   ctx.fillStyle='#000'; ctx.fillRect(0,0,256,232);

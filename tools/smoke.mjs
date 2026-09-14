@@ -7,6 +7,8 @@
 //     (a static canvas game has no other error channel),
 //   - a blank canvas (fewer than MIN_LIT non-black pixels),
 //   - a sprite sheet using a palette character its page's PAL doesn't define,
+//   - a save-system regression (migration, preserved unknown blobs, blocked or
+//     full storage, save-code round-trip) — see SAVE_CASES,
 //   - level data that differs from what levels/api.js registers under Node
 //     (`node levels/harness.js --snapshot`): one level file must feed the 2D
 //     dungeon, the overworld and the 3D diorama identically.
@@ -64,21 +66,7 @@ function serve(){
   return new Promise(r=> server.listen(0, '127.0.0.1', ()=> r(server)));
 }
 
-let expected = null;
-try {
-  expected = execFileSync(process.execPath, [path.join(ROOT, 'levels', 'harness.js'), '--snapshot'],
-    { encoding:'utf8', stdio:['ignore','pipe','ignore'] }).trim();
-} catch(_){ console.log('FAIL `node levels/harness.js --snapshot` errored'); failures++; }
-
-const server = await serve();
-const base = `http://127.0.0.1:${server.address().port}/`;
-const browser = await chromium.launch({ args:['--autoplay-policy=no-user-gesture-required'] });
-
-for (const pg of PAGES){
-  const url = pg.url;
-  const problems = [];
-  const context = await browser.newContext();
-  const page = await context.newPage();
+function watch(page, problems){
   // Optional music tracks (*.wav) may be absent: both games fall back to
   // synthesized audio by design, so their 404 (and the console line Chromium
   // logs for it) is not an error. Everything else is.
@@ -99,6 +87,24 @@ for (const pg of PAGES){
     if (/\.wav$/i.test(new URL(r.url()).pathname)) return;
     problems.push('request failed: '+r.url()+' '+(r.failure()||{}).errorText);
   });
+}
+
+let expected = null;
+try {
+  expected = execFileSync(process.execPath, [path.join(ROOT, 'levels', 'harness.js'), '--snapshot'],
+    { encoding:'utf8', stdio:['ignore','pipe','ignore'] }).trim();
+} catch(_){ console.log('FAIL `node levels/harness.js --snapshot` errored'); failures++; }
+
+const server = await serve();
+const base = `http://127.0.0.1:${server.address().port}/`;
+const browser = await chromium.launch({ args:['--autoplay-policy=no-user-gesture-required'] });
+
+for (const pg of PAGES){
+  const url = pg.url;
+  const problems = [];
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  watch(page, problems);
 
   await page.goto(base+url, { waitUntil:'load' });
   await page.waitForTimeout(400);
@@ -150,7 +156,101 @@ for (const pg of PAGES){
   await context.close();
 }
 
+// ---- save system (index.html): versioning, migration, storage failure, save codes ----
+const V1_RECORD = { name:'OLDIE', lvl:3, p:{ maxhp:10, keys:2, bombs:4, hasBoomerang:true },
+  lvls:{ 1:{ v:['3,5','3,4'], c:['3,4'], t:[], o:[], b:true, m:true, k:false } } };
+const SAVE_CASES = [
+  { name:'v1 save migrates to v2, pre-migration copy kept',
+    init:{ nineLabyrinthsSaves: JSON.stringify([V1_RECORD, null, null]) },
+    async run(page){
+      const r = await page.evaluate(()=>({ name:saves[0]&&saves[0].name, lvl:saves[0]&&saves[0].lvl, warn:saveWarn }));
+      if (r.name!=='OLDIE' || r.lvl!==3) return 'slot 0 not migrated: '+JSON.stringify(r);
+      await page.keyboard.press('Enter');                    // continue file 1 -> autosave on room entry
+      await page.waitForTimeout(300);
+      return page.evaluate(()=>{
+        const cur = JSON.parse(localStorage.getItem(SAVE_KEY));
+        const backups = Object.keys(localStorage).filter(k=>k.startsWith(SAVE_KEY+'.v1.'));
+        if (cur.v!==SAVE_VERSION) return 'stored version is '+cur.v;
+        if (cur.slots[0].name!=='OLDIE' || LVL!==3 || player.maxhp!==10) return 'continued game lost progress';
+        if (backups.length!==1 || !Array.isArray(JSON.parse(localStorage.getItem(backups[0])))) return 'no v1 backup';
+        return null;
+      });
+    } },
+  { name:'unknown save version is preserved, game starts fresh',
+    init:{ nineLabyrinthsSaves: '{"v":99,"slots":"from the future"}' },
+    async run(page){
+      const r = await page.evaluate(()=>({ empty:saves.every(x=>!x), warn:saveWarn,
+        backup:Object.keys(localStorage).filter(k=>k.startsWith(SAVE_KEY+'.unreadable.')).map(k=>localStorage.getItem(k)) }));
+      if (!r.empty) return 'slots not empty';
+      if (r.backup.length!==1 || r.backup[0]!=='{"v":99,"slots":"from the future"}') return 'blob not preserved: '+JSON.stringify(r.backup);
+      if (!r.warn) return 'player not told';
+      await page.keyboard.press('Enter'); await page.keyboard.type('NEW'); await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+      return page.evaluate(()=> state.mode==='play' && JSON.parse(localStorage.getItem(SAVE_KEY)).slots[0].name==='NEW'
+        ? null : 'fresh game did not save');
+    } },
+  { name:'blocked localStorage: game still runs and warns',
+    blockStorage:true,
+    async run(page){
+      const r = await page.evaluate(()=>({ ok:storageOK, warn:saveWarn }));
+      if (r.ok || r.warn!=='PROGRESS WILL NOT BE SAVED') return 'no warning: '+JSON.stringify(r);
+      await page.keyboard.press('Enter'); await page.keyboard.type('GHOST'); await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+      return page.evaluate(()=> state.mode==='play' && saves[0].name==='GHOST' ? null : 'could not start a game');
+    } },
+  { name:'quota error on save is caught and reported',
+    init:{ nineLabyrinthsSaves: JSON.stringify({ v:2, slots:[V1_RECORD, null, null] }) },
+    async run(page){
+      return page.evaluate(()=>{
+        Storage.prototype.setItem = function(){ throw new DOMException('full', 'QuotaExceededError'); };
+        const ok = persistSaves();
+        return ok===false && /SAVE FAILED/.test(saveWarn) ? null : 'persistSaves did not report failure';
+      });
+    } },
+  { name:'save code export/import round-trip, typo rejected',
+    init:{ nineLabyrinthsSaves: JSON.stringify({ v:2, slots:[V1_RECORD, null, null] }) },
+    async run(page){
+      return page.evaluate(()=>{
+        const code = encodeSaveCode(saves[0]);
+        if (!/^NL2-/.test(code)) return 'bad code prefix';
+        if (JSON.stringify(decodeSaveCode(code))!==JSON.stringify(saves[0])) return 'round-trip changed the record';
+        const flat = code.replace(/\s/g,''), i = flat.length-3;
+        const typo = flat.slice(0,i)+(flat[i]==='A'?'B':'A')+flat.slice(i+1);
+        try { decodeSaveCode(typo); return 'typo accepted'; } catch(e){ if (e.message!=='CODE HAS A TYPO') return 'typo: '+e.message; }
+        try { decodeSaveCode('hello'); return 'junk accepted'; } catch(e){}
+        if (!importSaveText(2, code)) return 'import failed';
+        return JSON.parse(localStorage.getItem(SAVE_KEY)).slots[2].name==='OLDIE' ? null : 'import not persisted';
+      });
+    } },
+];
+for (const c of SAVE_CASES){
+  const problems = [];
+  const context = await browser.newContext();
+  await context.addInitScript(({ init, block })=>{
+    if (block){
+      Object.defineProperty(window, 'localStorage', { configurable:true, get(){ throw new DOMException('denied', 'SecurityError'); } });
+      return;
+    }
+    if (sessionStorage.getItem('smokeSeeded')) return;
+    sessionStorage.setItem('smokeSeeded', '1');
+    localStorage.clear();
+    for (const [k, v] of Object.entries(init||{})) localStorage.setItem(k, v);
+  }, { init:c.init, block:!!c.blockStorage });
+  const page = await context.newPage();
+  watch(page, problems);
+  page.on('dialog', d=> d.accept());
+  await page.goto(base+'index.html?screen=files', { waitUntil:'load' });
+  await page.waitForTimeout(300);
+  try { const err = await c.run(page); if (err) problems.push(err); }
+  catch(e){ problems.push('threw: '+e.message); }
+  console.log((problems.length ? 'FAIL ' : 'ok   ')+'save: '+c.name);
+  for (const p of problems) console.log('       '+p);
+  failures += problems.length ? 1 : 0;
+  await context.close();
+}
+
 await browser.close();
 server.close();
-console.log(failures ? `smoke: ${failures} FAILED (of ${PAGES.length} pages + Node registry load)` : `smoke: all ${PAGES.length} pages OK`);
+const total = PAGES.length + SAVE_CASES.length;
+console.log(failures ? `smoke: ${failures} FAILED (of ${total} checks + Node registry load)` : `smoke: all ${total} checks OK`);
 process.exit(failures ? 1 : 0);

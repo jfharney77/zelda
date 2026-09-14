@@ -29,6 +29,24 @@ python3 -m http.server 8080
 | M | Toggle music |
 | Enter | Start / advance / restart |
 
+## Save files
+
+Three save slots live in the browser's `localStorage`. That storage disappears
+if you clear site data, and a private window or a blocked-storage setting never
+keeps it; the title and file-select screens tell you when progress won't be
+saved.
+
+Back a file up on the file-select screen: highlight a slot and press **X** to
+download it as a text file (the save code is also copied to the clipboard).
+Press **I** on a slot to restore one: paste the code, or leave the box empty to
+pick the downloaded file. Codes are grouped in blocks of eight and carry a
+checksum, so a mistyped code is rejected rather than loaded.
+
+Saves are versioned. A new version of the game migrates older saves and keeps a
+copy of the pre-migration data under `nineLabyrinthsSaves.v1.<time>`; data it
+can't read is copied to `nineLabyrinthsSaves.unreadable.<time>` and never
+overwritten.
+
 ## The dungeons
 
 Nine labyrinths laid out in the silhouettes of the original first quest,
