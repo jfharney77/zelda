@@ -10,7 +10,7 @@ A fan-made homage to the classic NES action-adventure, as three static-HTML canv
 - `overworld.html` — the overworld. Engine only; all data lives in `overworld/` (`tiles.js`, `enemies.js`, `row0.js`–`row7.js` = a 16×8 grid of 128 screens). Stepping on a dungeon-mouth tile navigates to `index.html?level=N`, which launches that dungeon directly.
 - `dungeon3d.html` — the same nine labyrinths as a playable perspective voxel diorama (arcade-lite: sword combat, keys/locked doors, bosses, triforce progression; no bombs, generic wander/chase AI). It loads the `levels/levelN.js` plugins through a `GameAPI` shim to get their layouts and sprite art.
 
-**Hard rule everywhere: all pixel art, layouts, and hint text must be ORIGINAL.** Draw sprites from scratch in the 8-bit style; never copy ROM graphics or quote the original game's text. `starting_screen.jpg`, `savegame.png`, and `dungeon_basement.png` are reference captures of the copyrighted original — composition reference only, never sources to copy, and they must be stripped from the tree before the repo is ever published.
+**Hard rule everywhere: all pixel art, layouts, and hint text must be ORIGINAL.** Draw sprites from scratch in the 8-bit style; never copy ROM graphics or quote the original game's text. `docs/reference/` (`starting_screen.jpg`, `savegame.png`, `dungeon_basement.png`, and the third-party fan render `dungeon3d.jpg`) holds reference captures of copyrighted work — composition reference only, never sources to copy, and they must be stripped from the tree before the repo is ever published.
 
 ## Commands
 
@@ -26,7 +26,7 @@ Debug boots: `index.html?level=N` (start at dungeon N), `?level=N&room=KEY` (ski
 
 ## Spec-driven workflow
 
-Improvements are written as `*_SPEC.md` files at the repo root (Critique / Current state / Spec / Acceptance), then implemented and committed. Existing families: `GRAPHICS_IMPROVEMENT_N_SPEC.md`, `HIT_DETECTION_SPEC.md` (sword knockback), `BASEMENT_SPEC.md` (side-view cellar), `BOMBSPRITE_SPEC.md`, bombable-secrets. When implementing a spec, honor its Acceptance list and keep the regression suites green.
+Improvements are written as `*_SPEC.md` files under `docs/specs/` (Critique / Current state / Spec / Acceptance), then implemented and committed. Existing families: `GRAPHICS_IMPROVEMENT_N_SPEC.md`, `HIT_DETECTION_SPEC.md` (sword knockback), `BASEMENT_SPEC.md` (side-view cellar), `BOMBSPRITE_SPEC.md` (bombable secrets). When implementing a spec, honor its Acceptance list and keep the regression suites green. When a spec ships, add a line to `CHANGELOG.md`; open work goes in `ROADMAP.md`; standing visual rules go in `docs/ART_DIRECTION.md` (read it before drawing anything). Keep the repo root to the three HTML games, `levels/`, `overworld/`, `docs/`, `tools/`, and the top-level docs.
 
 ## Architecture
 
@@ -36,7 +36,7 @@ Improvements are written as `*_SPEC.md` files at the repo root (Critique / Curre
 - Sprites are arrays of palette-character strings (`.` = transparent, chars index the `PAL` map: `g` tunic-green, `f` skin, `h` brown, `k` black, `w` white, `r` red, `o` orange, `y` yellow, `b` blue, `m` teal, `d` dark-green, `p` sand, `u` pale-blue), rasterized once to offscreen canvases with cached flip/palette-swap variants.
 - Rooms/screens render to cached offscreen backgrounds; transitions are 32-frame slide scrolls between two cached backgrounds.
 - Player hp is in half-hearts; sword fires a beam at full health; `rectSolid(x,y,w,h)` is the tile collision test.
-- Combat feel: sword/beam hits apply one-tile knockback to aligned, surviving, non-boss enemies (collision-checked per 4px step — see `HIT_DETECTION_SPEC.md`); `hitStop(n)` freeze frames on impact; major item pickups trigger a ~90-frame hold-overhead ceremony (`itemget` mode).
+- Combat feel: sword/beam hits apply one-tile knockback to aligned, surviving, non-boss enemies (collision-checked per 4px step — see `docs/specs/HIT_DETECTION_SPEC.md`); `hitStop(n)` freeze frames on impact; major item pickups trigger a ~90-frame hold-overhead ceremony (`itemget` mode).
 
 ### Dungeon game (`index.html` + `levels/`)
 
@@ -49,7 +49,7 @@ Improvements are written as `*_SPEC.md` files at the repo root (Critique / Curre
 ### Overworld (`overworld.html` + `overworld/`)
 
 - **`overworld/SPEC.md` is the authoritative data contract** for map rows, tiles, and enemies. Key invariant: every screen honors the mandated edge openings (tiles 7–8 on top/bottom edges, row 5 on left/right) so independently authored screens always connect; map borders are sealed.
-- The engine implements five generic enemy behaviors (`walker`, `hopper`, `flyer`, `burrower`, `water`); `overworld/enemies.js` supplies only stats + two-frame sprite art per enemy. `overworld/tiles.js` supplies per-character 16×16 tile painters with a 2-phase animation parameter.
+- The engine implements five generic enemy behaviors (`walker`, `hopper`, `flyer`, `burrower`, `water`); `overworld/enemies.js` supplies only stats + two-frame sprite art per enemy. `overworld/tiles.js` supplies per-character 16×16 tile painters with a 4-phase animation parameter.
 - Start screen (7,7); dungeon entrances: Level 1 at (7,3), Level 2 at (12,3), Level 3 at (4,7).
 - Loops `overworld.wav` while roaming (M toggles); music stops when descending into a dungeon mouth.
 

@@ -1,4 +1,4 @@
-// nespal.js — the canonical NES 2C02 master palette (GRAPHICS_IMPROVEMENT_19_SPEC.md).
+// nespal.js — the canonical NES 2C02 master palette (docs/specs/GRAPHICS_IMPROVEMENT_19_SPEC.md).
 // Standard published RGB approximation table. 54 usable entries (p00..p3D,
 // skipping the blacked-out $xE/$xF columns and the forbidden $0D / duplicate
 // $1D blacks) plus p0F, the one canonical black. These values are hardware

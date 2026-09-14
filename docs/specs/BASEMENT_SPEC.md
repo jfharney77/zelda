@@ -2,7 +2,7 @@
 
 ## Critique
 The basement is the weakest room in both games, and it should be one of the
-most memorable. The reference (`dungeon_basement.png`) is a **side-view
+most memorable. The reference (`docs/reference/dungeon_basement.png`) is a **side-view
 cutaway**: a wall of grey masonry, black hollows carved through it, a tall
 ladder dropping from the ceiling, and Link hoisting the prize overhead on a
 ledge. It is the one place the camera turns sideways, which is exactly why the
@@ -120,7 +120,7 @@ r10  ################
 
 ## Acceptance
 - Entering any stairs room's staircase (levels 1, 3, and any plugin level
-  with one) shows the side-view cellar matching `dungeon_basement.png`:
+  with one) shows the side-view cellar matching `docs/reference/dungeon_basement.png`:
   full-screen brickwork, black alcove + corridor hollows, tall left ladder
   from the ceiling, short ladder up to the ledge.
 - Link enters at the top of the tall ladder and must climb down; up/down only

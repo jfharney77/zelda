@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// palcheck.js — NES palette lint (GRAPHICS_IMPROVEMENT_19_SPEC.md).
+// palcheck.js — NES palette lint (docs/specs/GRAPHICS_IMPROVEMENT_19_SPEC.md).
 // Scans the art-bearing files for opaque #hex color literals that are not in
 // the 54-color NES 2C02 master palette (nespal.js). Exits 1 with a list of
 // violations, 0 when clean.
