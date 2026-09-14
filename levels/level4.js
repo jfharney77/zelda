@@ -146,7 +146,7 @@ G.registerEnemy('l4_gleeok', {
     var nx = e.cx + 7, ny = 30;
     for (var i = 1; i <= 3; i++){
       var sx = nx + (e.x + 7 - nx) * i/4, sy = ny + (e.y - ny) * i/4;
-      api.ctx.fillStyle = '#207830';
+      api.ctx.fillStyle = '#007800';
       api.ctx.fillRect(Math.round(sx)-2, Math.round(sy)+api.PLAY_Y-2, 5, 5);
     }
     api.drawSpriteAt('l4_gleeok', e.x - 1, e.y, false);

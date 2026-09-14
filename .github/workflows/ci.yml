@@ -1,0 +1,40 @@
+name: CI
+
+# A broken level or an off-palette sprite fails here instead of in the next
+# playthrough. Static site, no build: every job is a Node check.
+on:
+  push:
+  pull_request:
+
+jobs:
+  data:
+    name: Level harness, palette, overworld data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Level harness (all nine levels)
+        run: node levels/harness.js --all
+      - name: NES palette lint
+        run: node tools/palcheck.js
+      - name: Overworld data
+        run: node overworld/validate.js
+
+  smoke:
+    name: Headless browser smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Load all three games, step input, fail on any console error
+        run: npm run smoke

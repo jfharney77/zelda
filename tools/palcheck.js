@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // palcheck.js — NES palette lint (docs/specs/GRAPHICS_IMPROVEMENT_19_SPEC.md).
-// Scans the art-bearing files for opaque #hex color literals that are not in
-// the 54-color NES 2C02 master palette (nespal.js). Exits 1 with a list of
-// violations, 0 when clean.
+// Scans the art-bearing files (both 2D games, overworld data, every
+// levels/levelN.js) for opaque #hex color literals that are not in the
+// 54-color NES 2C02 master palette (nespal.js). Exits 1 with a list of
+// violations, 0 when clean. Sprite sheets are palette-CHARACTER arrays: their
+// characters are checked by levels/harness.js (plugins) and tools/smoke.mjs
+// (engine SPR tables and overworld enemy frames, against each page's PAL).
 //
 // Exemptions:
 //   - pure black: #000 / #000000
@@ -21,6 +24,9 @@ const FILES = [
   'overworld.html',
   'overworld/tiles.js',
   'overworld/enemies.js',
+  // level files: theme hexes and custom draw() fills (levels/API.md)
+  ...fs.readdirSync(path.join(ROOT, 'levels'))
+    .filter(f => /^level\d+\.js$/.test(f)).sort().map(f => 'levels/'+f),
 ];
 const ALLOWED = new Set(Object.values(NESPAL).map(v => v.toLowerCase()));
 ALLOWED.add('#000000');

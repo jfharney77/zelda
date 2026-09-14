@@ -1,0 +1,16 @@
+# dependencies (dev-only: headless smoke test)
+node_modules/
+# caches / build / test output
+.cache/
+dist/
+build/
+test-results/
+playwright-report/
+*.log
+# local env / editor
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+.DS_Store
