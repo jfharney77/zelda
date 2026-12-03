@@ -25,3 +25,8 @@ Spec: `docs/specs/GRAPHICS_IMPROVEMENT_19_SPEC.md`.
 ## Soundtrack
 - See `PROVENANCE.md`: `zelda_dungeon.wav` and `overworld.wav` have no documented origin. The dungeon game already falls back to an original synthesized chiptune; `DEFERRED_ACTIONS.md` has the removal steps.
 - The overworld has no synthesized music: without `overworld.wav` it plays sound effects only. Compose an original overworld loop for the same Web Audio synth before (or when) the wav goes, so removing it costs nothing.
+
+## Level findings from the key-order check (2026-12-03)
+`node levels/harness.js --all` now warns about these; none fails the build.
+- Levels 6, 8 and 9: the triforce room has a side door, so the player can reach it without the boss room. Level 8 needs no key at all (3,4 → 3,3 → 2,3 → 2,2 → 2,1 → 2,0 → 3,0). Seal the side doors (or make them bombable walls) so the boss shutter guards the triforce.
+- Level 1: room 0,4 and its key are only behind a bombable wall, and Level 1 has no bomb source, so a fresh save can't reach it. It's optional (three keys remain for three locks); add a `bombs` drop or accept it as a revisit room.

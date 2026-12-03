@@ -4,11 +4,12 @@
   "description": "Fan-made homage: three static-HTML canvas games. No build step; npm is only for the dev checks.",
   "scripts": {
     "check:levels": "node levels/harness.js --all",
+    "check:keyorder": "node --test levels/keyorder.test.js",
     "check:palette": "node tools/palcheck.js",
     "check:overworld": "node overworld/validate.js",
     "check:assets": "node tools/assetcheck.js",
     "smoke": "node tools/smoke.mjs",
-    "test": "npm run check:levels && npm run check:palette && npm run check:overworld && npm run check:assets && npm run smoke"
+    "test": "npm run check:levels && npm run check:keyorder && npm run check:palette && npm run check:overworld && npm run check:assets && npm run smoke"
   },
   "devDependencies": {
     "playwright": "1.63.0"
