@@ -9,6 +9,9 @@ Spec triage (2026-09-13): all 53 feature specs were checked against the
 source. 50 shipped in full, 3 shipped with gaps (17, 18, 19; the gaps are in
 `ROADMAP.md`), none were abandoned.
 
+## 2026-12-03
+- Level harness key-order solvability check: every order of spending keys must still reach the triforce, with soft-locks, keys behind their own doors, unclearable drops and boss-skipping side doors reported (`docs/specs/2026-12-03_1657_KEY_ORDER_SOLVABILITY_SPEC.md`).
+
 ## Unreleased (2026-09 improvement spec, `docs/specs/IMPROVEMENT_SPEC_2026-09-11.md`)
 - Specs consolidated: root spec files moved to `docs/specs/`, reference captures to `docs/reference/`, this changelog, `ROADMAP.md` and `docs/ART_DIRECTION.md` added.
 - Levels 1–3 moved out of `index.html` into `levels/level1.js`–`level3.js`; all nine labyrinths load through the shared `levels/api.js` registry in the 2D game, the overworld and the 3D diorama (the 3D `GameAPI` shim is gone).
