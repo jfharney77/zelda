@@ -7,10 +7,13 @@
 //                                               levels/api.js (tools/smoke.mjs
 //                                               compares it with each game page)
 // Level files register through the same levels/api.js registry the games use;
-// only the runtime helpers below are stubs.
+// only the runtime helpers below are stubs. The key-order solvability check
+// (every order of spending keys still reaches the triforce) lives in
+// levels/keyorder.js, with its tests in levels/keyorder.test.js.
 "use strict";
 const fs = require('fs');
 const path = require('path');
+const { checkKeyOrder } = require('./keyorder.js');
 const LEVEL_DIR = __dirname;
 const LEVEL_FILES = [1,2,3,4,5,6,7,8,9].map(n=>path.join(LEVEL_DIR, 'level'+n+'.js'));
 
@@ -141,6 +144,10 @@ if (L){
   const locks = grid.filter(k=>rooms[k].lockN).length;
   const keyDrops = grid.filter(k=>rooms[k].drop==='key'||rooms[k].item==='key').length;
   if (keyDrops < locks) errors.push(`${locks} locked doors but only ${keyDrops} keys`);
+  // key order: keys reachable before the doors they open, in every order the
+  // player could spend them (levels/keyorder.js)
+  const ko = checkKeyOrder(L, reg);
+  errors.push(...ko.errors); warnings.push(...ko.warnings);
   if (grid.length < 8) warnings.push(`only ${grid.length} rooms — a bit small`);
 }
 

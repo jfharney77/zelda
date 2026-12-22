@@ -18,13 +18,14 @@ A fan-made homage to the classic NES action-adventure, as three static-HTML canv
 python3 -m http.server 8080        # serve from repo root; needed for the wavs + script loading
 node levels/harness.js level4.js   # validate one level file (must print VALIDATION PASSED)
 node levels/harness.js --all       # validate all nine level files
+node --test levels/keyorder.test.js  # tests for the harness's key-order solvability check
 node tools/palcheck.js             # NES palette lint (both 2D games, overworld data, level files)
 node overworld/validate.js         # validate all overworld data (format, connectivity, markers, level mouths)
 npm install && npm run smoke       # headless Chromium: load all three games, step input, fail on console errors
 npm test                           # everything above, as CI runs it
 ```
 
-No build step. CI (`.github/workflows/ci.yml`) runs the harness, palcheck, the overworld validator and the smoke test on every push; the only error channel of a static canvas game is the console, so any new console error fails the smoke test. `zelda_dungeon.wav` and `overworld.wav` are user-supplied music tracks (each game falls back to a synthesized chiptune / sfx-only if its wav is missing).
+No build step. CI (`.github/workflows/ci.yml`) runs the harness (including its key-order solvability check), its tests, palcheck, the overworld validator and the smoke test on every push; the only error channel of a static canvas game is the console, so any new console error fails the smoke test. `zelda_dungeon.wav` and `overworld.wav` are user-supplied music tracks (each game falls back to a synthesized chiptune / sfx-only if its wav is missing).
 
 Debug boots: `index.html?level=N` (start at dungeon N), `?level=N&room=KEY` (skip into a room), `?screen=files` (open the save-file select); `dungeon3d.html?level=N`.
 

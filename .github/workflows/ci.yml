@@ -17,6 +17,8 @@ jobs:
           node-version: 22
       - name: Level harness (all nine levels)
         run: node levels/harness.js --all
+      - name: Key-order check tests
+        run: node --test levels/keyorder.test.js
       - name: NES palette lint
         run: node tools/palcheck.js
       - name: Overworld data

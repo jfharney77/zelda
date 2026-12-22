@@ -118,7 +118,14 @@ Constraints (the harness enforces the first two):
 ```
 Doors exist automatically wherever two rooms are grid-adjacent. Locked
 doors need keys: ensure `key` drops ≥ number of `lockN` flags, reachable
-before the locks they open. The boss door (bossRoom→triforceRoom) opens
+before the locks they open. The harness checks this by playing every order
+in which a player could spend keys (`levels/keyorder.js`): the triforce room
+must be reachable, no order may strand the player with locked doors and no
+keys short of the triforce (a key wasted on a door into rooms already
+reached counts), and every room must open in some order. It assumes the
+player arrives with no keys and no bombs, so a `key` behind a bombable wall
+needs a `bombs` item or drop in the same level; a `drop` only appears in a
+room with something killable (not only bubbles or `undying` enemies). The boss door (bossRoom→triforceRoom) opens
 automatically when the boss dies; a heart container also spawns.
 
 ### Built-in enemies (reusable)
